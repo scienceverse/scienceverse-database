@@ -37,6 +37,7 @@ import urllib.parse
 import urllib.request
 
 from code_features import features
+import build_code_db
 
 ROOTS = ["/metacheck_downloads", "/rocrates"]
 CRATE = "ro-crate-metadata.json"
@@ -347,6 +348,32 @@ def read_crate(path, local_file, code_file=None):
 
 # ── the index ─────────────────────────────────────────────────────────────────
 
+# A study's page: data/crate/<id>.json.zst, its variables in parts of VPAGE
+# (the first in that file, the others in <id>.<n>.json.zst), compressed with
+# zstd. One preprint has 112,964 variables in 2,911 files (one per session):
+# 139 MB as one JSON file, too much for a browser to read at once; the pages
+# of all 1,710 studies took 504 MB uncompressed, of the 1 GB GitHub Pages holds.
+VPAGE = 2000
+ZST = None
+
+
+def write_detail(out, sid, detail):
+    global ZST
+    if ZST is None:
+        import zstandard
+        ZST = zstandard.ZstdCompressor(level=12)
+    vs = detail["variables"]
+    parts = [vs[k:k + VPAGE] for k in range(0, len(vs), VPAGE)] or [[]]
+    first = dict(detail, variables=parts[0], nvars=len(vs), vparts=len(parts))
+
+    def put(name, obj):
+        with open(os.path.join(out, "crate", name), "wb") as f:
+            f.write(ZST.compress(json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")))
+    put(f"{sid}.json.zst", first)
+    for n, part in enumerate(parts[1:], 1):
+        put(f"{sid}.{n}.json.zst", part)
+
+
 def build(crates, out):
     os.makedirs(os.path.join(out, "crate"), exist_ok=True)
     # vars.json, column by column, one entry per variable:
@@ -375,6 +402,7 @@ def build(crates, out):
             cols[table].append(text)
         return at[table][text]
     seen = set()
+    with_code = []   # (study, id, code.jsonl.gz) for the code's full-text index
     for path, local_file, code_file in crates:
         try:
             summary, detail = read_crate(path, local_file, code_file)
@@ -387,8 +415,9 @@ def build(crates, out):
         seen.add(summary["id"])
         i = len(rows)
         rows.append(summary)
-        with open(os.path.join(out, "crate", summary["id"] + ".json"), "w", encoding="utf-8") as f:
-            json.dump(detail, f, ensure_ascii=False, separators=(",", ":"))
+        if code_file:
+            with_code.append((i, summary["id"], code_file))
+        write_detail(out, summary["id"], detail)
         for v in detail["variables"]:
             st = v.get("stats") or {}
             codes = "; ".join(f"{a} = {b}" for a, b in v.get("codes") or [])
@@ -406,6 +435,7 @@ def build(crates, out):
             for k, val in [("N", st.get("n")), ("m", sig(st.get("mean"))), ("s", sig(st.get("sd"))),
                            ("lo", sig(v.get("min"))), ("hi", sig(v.get("max")))]:
                 stats[k].append(val)
+    code_db = build_code_db.build(with_code, os.path.join(out, "code"))
     with open(os.path.join(out, "crates.json"), "w", encoding="utf-8") as f:
         json.dump(rows, f, ensure_ascii=False, separators=(",", ":"))
     if len(cols["U"]) > 5:
@@ -420,7 +450,7 @@ def build(crates, out):
     meta = {"built": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
             "crates": len(rows), "files": sum(r["nf"] for r in rows),
             "variables": len(cols["n"]), "sources": by_src,
-            "labels": {s: SOURCES.get(s, s) for s in by_src}}
+            "labels": {s: SOURCES.get(s, s) for s in by_src}, "code_files": code_db["files"]}
     with open(os.path.join(out, "meta.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False)
     print(f"index: {meta['crates']} crates, {meta['files']} files, {meta['variables']} variables", flush=True)

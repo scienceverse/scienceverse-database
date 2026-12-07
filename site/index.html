@@ -25,6 +25,7 @@
       <div class="tabs" role="tablist">
         <button class="tab" role="tab" id="tab-studies" aria-selected="true" type="button">Studies</button>
         <button class="tab" role="tab" id="tab-vars" aria-selected="false" type="button">Variables</button>
+        <button class="tab" role="tab" id="tab-code" aria-selected="false" type="button">Code</button>
       </div>
       <select class="field" id="src" aria-label="Source"><option value="">Every source</option></select>
     </div>
@@ -41,6 +42,11 @@
       <label class="num">N ≥ <input class="field" id="min-n" type="number" min="0" step="1" inputmode="numeric"></label>
       <label class="num">Mean <input class="field" id="m-lo" type="number" step="any" placeholder="from"> to <input class="field" id="m-hi" type="number" step="any" placeholder="to"></label>
     </div>
+    <div class="filters" id="f-code" hidden>
+      <select class="field" id="code-lang" aria-label="Language"><option value="">Every language</option></select>
+      <span class="muted" style="font-size:13px">Words are found whole: <span class="mono">lmer</span>; a prefix with *: <span class="mono">brm*</span>; a phrase in quotes: <span class="mono">"read csv"</span> finds <span class="mono">read.csv</span>.</span>
+    </div>
+
     <div class="layout" id="layout">
       <aside class="facets" id="facets" aria-label="Filter the studies"></aside>
       <div class="main-col">

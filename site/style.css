@@ -43,7 +43,14 @@ button, input, select { font: inherit; color: inherit; }
 .facet select.field { width: 100%; padding: 5px 8px; font-size: 14px; }
 .clear { font-size: 13px; background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; text-align: left; }
 @media (max-width: 760px) { .layout { grid-template-columns: minmax(0, 1fr); } .facets { position: static; max-height: none; } }
-#f-vars { margin-top: 10px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.hit { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 6px; min-width: 0; }
+.hit .where { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 14px; }
+.hit .where .path { font-family: var(--font-mono); font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.snip { font-family: var(--font-mono); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; color: var(--ink); }
+.snip mark, .src mark { background: var(--warn-soft); color: var(--ink); border-radius: 2px; }
+.src { font-family: var(--font-mono); font-size: 12.5px; white-space: pre; overflow: auto; max-height: 70vh; margin: 0; padding: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.linkbtn { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font-size: 13px; }
+#f-code, #f-vars { margin-top: 10px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
 .flabel { font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .num { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); font-size: 14px; }
 .num .field { width: 6.5em; padding: 5px 8px; }

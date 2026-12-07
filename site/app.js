@@ -41,7 +41,7 @@
     level: 0, type: 0, role: 0, concept: 0, unit: 0, hasCodes: false, hasLabel: false,
     minN: null, mLo: null, mHi: null,
   };
-  const PAGE = { studies: 50, vars: 100 };
+  const PAGE = { studies: 50, vars: 100, code: 30 };
   // the kinds of file in crates.json's "kd", and the numbers packed in vars.json's "a"
   const KINDS = ["data", "code", "documentation", "materials", "output"];
   const TYPES = ["", "numeric", "text", "datetime"];
@@ -111,6 +111,7 @@
   const PLACEHOLDER = {
     studies: "Search titles, authors and keywords",
     vars: "Search variable names, labels, questions, concepts and value codes",
+    code: "Search the code: lmer, brm*, \"read csv\" …",
   };
 
   async function getJSON(url) {
@@ -150,11 +151,14 @@
   function render() {
     $("tab-studies").setAttribute("aria-selected", S.tab === "studies");
     $("tab-vars").setAttribute("aria-selected", S.tab === "vars");
+    $("tab-code").setAttribute("aria-selected", S.tab === "code");
     $("facets").hidden = S.tab !== "studies";
     $("layout").classList.toggle("no-facets", S.tab !== "studies");
     $("f-vars").hidden = S.tab !== "vars";
+    $("f-code").hidden = S.tab !== "code";
+    $("src").hidden = S.tab === "code";
     $("q").placeholder = PLACEHOLDER[S.tab];
-    if (S.tab === "studies") renderStudies(); else renderVars();
+    if (S.tab === "studies") renderStudies(); else if (S.tab === "vars") renderVars(); else renderCode();
   }
 
   // whether study c matches the search, the source, the file format and every
@@ -328,6 +332,169 @@
     return "";
   }
 
+  // ── code ────────────────────────────────────────────────────────────────────
+  // The code's full-text index is an SQLite database in chunks
+  // (data/code/code.sqlite3.000, ...; scripts/build_code_db.py). sql.js-httpvfs
+  // queries it in a worker and fetches only the pages a query needs.
+  let codeDb = null, codeDbLoading = null;
+  function loadScript(src) {
+    return new Promise((ok, fail) => {
+      const s = document.createElement("script");
+      s.src = src; s.onload = ok; s.onerror = () => fail(new Error(`${src} could not be loaded`));
+      document.head.appendChild(s);
+    });
+  }
+  async function openCodeDb() {
+    if (codeDb) return codeDb;
+    if (!codeDbLoading) codeDbLoading = (async () => {
+      const cfg = await getJSON("data/code/code.json");
+      await loadScript("vendor/sql.js-httpvfs/index.js");
+      const config = Object.assign({}, cfg, { urlPrefix: new URL(cfg.urlPrefix, location.href).href });
+      const worker = await window.createDbWorker([{ from: "inline", config }],
+        new URL("vendor/sql.js-httpvfs/sqlite.worker.js", location.href).href,
+        new URL("vendor/sql.js-httpvfs/sql-wasm.wasm", location.href).href);
+      const langs = await worker.db.query("SELECT lang, count(*) AS n FROM files GROUP BY lang ORDER BY n DESC");
+      $("code-lang").innerHTML = '<option value="">Every language</option>' + langs.map((l) => `<option value="${esc(l.lang)}">${esc(l.lang)} (${fmtInt(l.n)})</option>`).join("");
+      $("code-lang").value = S.codeLang || "";
+      codeDb = worker;
+      return worker;
+    })();
+    return codeDbLoading;
+  }
+
+  // the search as FTS5 reads it: each word or "phrase" quoted, a word's own
+  // * kept as a prefix search; AND, OR and NOT are passed on as they are
+  function ftsQuery(q) {
+    const parts = q.match(/"[^"]*"|\S+/g) || [];
+    return parts.map((p) => {
+      if (/^(AND|OR|NOT)$/.test(p)) return p;
+      if (p.startsWith('"')) return '"' + p.slice(1, -1).replace(/"/g, '""') + '"';
+      const star = p.endsWith("*");
+      const w = star ? p.slice(0, -1) : p;
+      return w ? '"' + w.replace(/"/g, '""') + '"' + (star ? "*" : "") : "";
+    }).filter(Boolean).join(" ");
+  }
+
+  // a zstd-compressed JSON file of the index (build_index.py write_detail)
+  async function getZst(url) {
+    if (!window.fzstd) await loadScript("vendor/fzstd/index.js");
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`${url}: ${r.status}`);
+    return JSON.parse(new TextDecoder().decode(window.fzstd.decompress(new Uint8Array(await r.arrayBuffer()))));
+  }
+
+  // the texts of the results: blocks of zstd-compressed JSON lists
+  // (data/code/blocks/<n>.zst), each fetched once
+  const blockCache = {};
+  async function textOf(block, part) {
+    if (!blockCache[block]) blockCache[block] = (async () => {
+      if (!window.fzstd) await loadScript("vendor/fzstd/index.js");
+      const cfg = await getJSON("data/code/code.json");
+      const r = await fetch(`${cfg.blocks}${block}.zst`);
+      if (!r.ok) throw new Error(`block ${block}: ${r.status}`);
+      const raw = window.fzstd.decompress(new Uint8Array(await r.arrayBuffer()));
+      return JSON.parse(new TextDecoder().decode(raw));
+    })();
+    return (await blockCache[block])[part] || "";
+  }
+
+  // the words and phrases of a search, for marking them in a text
+  function searchTerms(q) {
+    return (q.match(/"[^"]*"|\S+/g) || []).filter((p) => !/^(AND|OR|NOT)$/.test(p)).map((p) => {
+      if (p.startsWith('"')) {
+        const words = p.slice(1, -1).split(/[^\p{L}\p{N}_]+/u).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+        return words.length ? words.join("[^\\p{L}\\p{N}_]+") : null;
+      }
+      const star = p.endsWith("*");
+      const w = (star ? p.slice(0, -1) : p).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return w ? w + (star ? "[\\p{L}\\p{N}_]*" : "") : null;
+    }).filter(Boolean);
+  }
+  function markRegex(q) {
+    const t = searchTerms(q);
+    return t.length ? new RegExp(`(?<![\\p{L}\\p{N}_])(?:${t.join("|")})(?![\\p{L}\\p{N}_])`, "giu") : null;
+  }
+  const markIn = (text, rx) => rx ? esc(text).replace(new RegExp(rx.source, rx.flags), (m) => `<mark>${m}</mark>`) : esc(text);
+  // the lines around the first match, with the matches marked
+  function snippetOf(text, rx) {
+    const lines = text.split(/\r?\n/);
+    let at = rx ? lines.findIndex((l) => { rx.lastIndex = 0; return rx.test(l); }) : 0;
+    if (at < 0) at = 0;
+    const from = Math.max(0, at - 2), to = Math.min(lines.length, at + 4);
+    return (from > 0 ? "…\n" : "") + lines.slice(from, to).map((l) => markIn(l.length > 240 ? l.slice(0, 240) + " …" : l, rx)).join("\n") + (to < lines.length ? "\n…" : "");
+  }
+
+  let codeSeq = 0;
+  async function renderCode() {
+    const q = ftsQuery(S.q.trim());
+    const seq = ++codeSeq;
+    if (!q) {
+      $("count").textContent = meta.code_files ? `Search ${fmtInt(meta.code_files)} code files.` : "";
+      $("results").innerHTML = '<div class="empty">Type a function, package or any word of code, such as <span class="mono">lmer</span>, <span class="mono">brm*</span> or <span class="mono">"read csv"</span>.</div>';
+      openCodeDb().catch(() => {});
+      return;
+    }
+    $("count").textContent = "Searching the code …";
+    let db, hits, total;
+    try {
+      db = await openCodeDb();
+      const langCond = S.codeLang ? " AND rowid IN (SELECT text FROM files WHERE lang = ?)" : "";
+      const args = S.codeLang ? [q, S.codeLang] : [q];
+      [hits, total] = await Promise.all([
+        db.db.query(`SELECT rowid AS t FROM code WHERE code MATCH ?${langCond} ORDER BY rank LIMIT ${S.limit}`, args),
+        db.db.query(`SELECT count(*) AS n FROM code WHERE code MATCH ?${langCond}`, args),
+      ]);
+    } catch (e) {
+      if (seq !== codeSeq) return;
+      $("count").textContent = "";
+      $("results").innerHTML = `<div class="empty">The search could not be run (${esc(e.message || e)}).</div>`;
+      return;
+    }
+    if (seq !== codeSeq) return;
+    const n = total[0].n;
+    if (!n) { $("count").textContent = "No code matches."; $("results").innerHTML = ""; return; }
+    const ids = hits.map((h) => h.t);
+    const files = await db.db.query(`SELECT text, study, sid, path, lang, block, part FROM files WHERE text IN (${ids.map(() => "?").join(",")})`, ids);
+    if (seq !== codeSeq) return;
+    const byText = {};
+    files.forEach((f) => (byText[f.text] = byText[f.text] || []).push(f));
+    $("count").textContent = `${fmtInt(n)} code files match${n > S.limit ? `; the ${fmtInt(Math.min(S.limit, n))} that match best` : ""}`;
+    $("results").innerHTML = '<div class="list">' + hits.map((h) => {
+      const fs = byText[h.t] || [];
+      const f = fs[0] || {};
+      const c = crates[f.study] || { t: f.sid, id: f.sid };
+      const others = fs.length > 1 ? `<span class="muted">the same file also in ${fmtInt(fs.length - 1)} other ${fs.length > 2 ? "places" : "place"}: ${fs.slice(1, 4).map((o) => esc((crates[o.study] || {}).key || o.sid)).join(", ")}${fs.length > 4 ? ", …" : ""}</span>` : "";
+      return `<div class="hit"><div class="where"><a href="#/s/${esc(c.id)}">${esc(c.t)}</a><span class="chip">${esc(f.lang)}</span></div>
+        <div class="where"><span class="path">${esc(f.path)}</span>${others}</div>
+        <pre class="snip" data-snip="${h.t}"><span class="muted">…</span></pre>
+        <div><button class="linkbtn" type="button" data-text="${h.t}" data-block="${f.block}" data-part="${f.part}">Show the whole file</button></div></div>`;
+    }).join("") + "</div>" + (n > S.limit ? moreButton(n) : "");
+    // the snippets, as the blocks arrive
+    const rx = markRegex(S.q.trim());
+    for (const h of hits) {
+      const f = (byText[h.t] || [])[0];
+      if (!f) continue;
+      textOf(f.block, f.part).then((text) => {
+        if (seq !== codeSeq) return;
+        const el = $("results").querySelector(`[data-snip="${h.t}"]`);
+        if (el) el.innerHTML = snippetOf(text, rx);
+      }).catch(() => {});
+    }
+  }
+
+  async function showCodeText(btn) {
+    const box = btn.parentElement;
+    if (box.querySelector(".src")) { box.querySelector(".src").remove(); btn.textContent = "Show the whole file"; return; }
+    btn.textContent = "Loading …";
+    const text = await textOf(Number(btn.dataset.block), Number(btn.dataset.part));
+    const pre = document.createElement("pre");
+    pre.className = "src";
+    const rx = markRegex(S.q.trim());
+    pre.innerHTML = text.split(/\r?\n/).map((l) => markIn(l, rx)).join("\n");
+    box.appendChild(pre);
+    btn.textContent = "Hide the file";
+  }
+
   function moreButton(total) {
     return total > S.limit ? `<div class="more"><button class="btn" type="button" data-more>Show ${fmtInt(Math.min(PAGE[S.tab], total - S.limit))} more of ${fmtInt(total)}</button></div>` : "";
   }
@@ -376,11 +543,22 @@
     view.hidden = false;
     view.innerHTML = '<div class="empty">Loading …</div>';
     let d;
-    try { d = await getJSON(`data/crate/${encodeURIComponent(id)}.json`); } catch (e) {
+    try { d = await getZst(`data/crate/${encodeURIComponent(id)}.json.zst`); } catch (e) {
       view.innerHTML = `<p><a class="back" href="#">← Back to the search</a></p><div class="empty">This study is not in the index.</div>`;
       return;
     }
     const files = d.files || [], vs = d.variables || [];
+    // a study with many variables has them in parts of 2,000 (build_index.py
+    // VPAGE): the first comes with the study, the others when they are needed
+    const total = d.nvars != null ? d.nvars : vs.length, nParts = d.vparts || 1;
+    let loadedParts = 1;
+    const loadPart = async () => {
+      if (loadedParts >= nParts) return false;
+      const part = await getZst(`data/crate/${encodeURIComponent(id)}.${loadedParts}.json.zst`);
+      vs.push(...part);
+      loadedParts++;
+      return true;
+    };
     const notStored = files.filter((f) => f.st === false).length;
     const link = sourceLink(d.src, d.key);
     const authors = (d.authors || []).map((a) => a.orcid ? `<a href="${esc(a.orcid)}">${esc(a.name)}</a>` : esc(a.name)).join(", ");
@@ -396,7 +574,7 @@
       <div class="facts">
         ${fact("Files", fmtInt(files.length) + (notStored ? ` <span class="muted">· ${fmtInt(notStored)} not stored</span>` : ""))}
         ${fact("Data tables", fmtInt(files.filter((f) => f.v).length))}
-        ${fact("Variables", fmtInt(vs.length))}
+        ${fact("Variables", fmtInt(total))}
         ${fact("Licence", d.licence ? unknown(typeof d.licence === "string" && d.licence.includes("/") ? base(d.licence) : d.licence) : "–")}
         ${d.doi ? fact("Paper", `<a href="${esc(d.doi)}">${esc(d.doi.replace(/^https:\/\/doi.org\//, ""))}</a>`) : ""}
         ${link ? fact("Source", `<a href="${esc(link.href)}">${esc(link.label)}</a>`) : ""}
@@ -405,7 +583,7 @@
       <section><h2>Variables</h2>${vs.length ? `<div class="tools">
           <input class="field" id="cv-q" type="search" placeholder="Search this study's variables" aria-label="Search this study's variables">
           <select class="field" id="cv-level" aria-label="Level"><option value="">Every level</option>${[...new Set(vs.map((v) => v.level).filter(Boolean))].sort().map((l) => `<option>${esc(l)}</option>`).join("")}</select>
-          <span class="muted" id="cv-count"></span></div><div class="table-wrap" id="cv-table"></div>` : '<p class="muted">No data table of this study was read.</p>'}</section>
+          <span class="muted" id="cv-count"></span>${nParts > 1 ? '<button class="btn" type="button" id="cv-all">Load all variables</button>' : ""}</div><div class="table-wrap" id="cv-table"></div>` : '<p class="muted">No data table of this study was read.</p>'}</section>
       <section><h2>Files</h2><div class="table-wrap"><table><thead><tr><th>Path</th><th>Kind</th><th>Size</th><th>Rows</th><th>Variables</th><th>In the archive</th></tr></thead><tbody>
         ${files.map((f) => `<tr><td class="path">${esc(f.p)}</td><td>${esc(f.k || "")}</td><td class="n">${fmtSize(f.s)}</td>
           <td class="n">${f.n != null ? fmtInt(f.n) : ""}</td><td class="n">${f.v ? fmtInt(f.v) : ""}</td>
@@ -415,13 +593,13 @@
       ${studySection(d.study || [])}
     </article>`;
     window.scrollTo(0, 0);
-    if (!vs.length) return;
+    if (!total) return;
 
     const rows = () => {
       const ts = terms(st.q);
       const list = vs.map((v, i) => [v, i]).filter(([v]) => (!st.level || v.level === st.level) &&
         (!ts.length || hit(((v.name || "") + " " + (v.label || "") + " " + (v.question || "")).toLowerCase(), ts)));
-      $("cv-count").textContent = `${fmtInt(list.length)} of ${fmtInt(vs.length)}`;
+      $("cv-count").textContent = `${fmtInt(list.length)} of ${fmtInt(vs.length)}` + (vs.length < total ? ` loaded (the study has ${fmtInt(total)}; searching covers the loaded ones)` : "");
       $("cv-table").innerHTML = list.length ? `<table><thead><tr><th>Variable</th>${anySheet ? "<th>Sheet</th>" : ""}<th>Level</th><th>N</th><th>Missing</th><th>Summary</th><th>Label</th><th>File</th></tr></thead><tbody>` +
         list.slice(0, st.limit).map(([v, i]) => {
           const s = v.stats || {};
@@ -437,12 +615,22 @@
     rows();
     // a link to one variable: that variable opened, in the full list
     if (focusVar) {
+      // (in a later part, when the study's variables are in parts)
+      while (vs.findIndex((v) => v.name === focusVar) < 0 && await loadPart()) { /* the next part */ }
+      if (vs.length > 2000) rows();
       const at = vs.findIndex((v) => v.name === focusVar);
       if (at >= st.limit) { st.limit = at + 1; rows(); }
       const tr = $("cv-table").querySelector(`tr.var[data-i="${at}"]`);
       if (tr) tr.scrollIntoView({ block: "center" });
     }
     $("cv-q").addEventListener("input", (e) => { st.q = e.target.value; st.limit = 200; rows(); });
+    if ($("cv-all")) $("cv-all").addEventListener("click", async (e) => {
+      const b = e.target;
+      b.disabled = true;
+      while (await loadPart()) { b.textContent = `Loading … ${fmtInt(vs.length)} of ${fmtInt(total)}`; rows(); }
+      b.remove();
+      rows();
+    });
     $("cv-level").addEventListener("change", (e) => { st.level = e.target.value; st.limit = 200; rows(); });
     const toggle = (tr) => {
       const i = Number(tr.dataset.i), name = vs[i].name;
@@ -532,6 +720,12 @@
   $("m-hi").addEventListener("input", (e) => later(() => { S.mHi = numberOf(e.target); }));
   $("tab-studies").addEventListener("click", () => { S.tab = "studies"; S.limit = PAGE.studies; render(); });
   $("tab-vars").addEventListener("click", () => { S.tab = "vars"; S.limit = PAGE.vars; render(); });
+  $("tab-code").addEventListener("click", () => { S.tab = "code"; S.limit = PAGE.code; render(); });
+  $("code-lang").addEventListener("change", (e) => now(() => { S.codeLang = e.target.value; }));
+  $("results").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-text]");
+    if (b) showCodeText(b).catch((err) => { b.textContent = `The file could not be loaded (${err.message || err})`; });
+  });
   $("results").addEventListener("click", (e) => { if (e.target.closest("[data-more]")) { S.limit += PAGE[S.tab]; render(); } });
 
   start();

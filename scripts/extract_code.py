@@ -13,7 +13,8 @@ decoded as UTF-8 (or, when that fails, as Windows-1252, named in `enc`).
 
 What is copied: files in the languages of LANGS, up to 1 MB each; of a Jupyter
 notebook its cells without their outputs. Left out: copies of JavaScript
-libraries (jQuery, jsPsych and the like, minified files, node_modules), and
+libraries (jQuery, jsPsych and the like, minified files, node_modules, files
+over 200 KB, and the folders lib/, dist/, build/, static/, plugins/ ...), and
 files inside a zip inside the zip when that inner zip is larger than 500 MB.
 
 Sources:
@@ -64,6 +65,24 @@ VENDORED = re.compile(r"(^|/)(node_modules|bower_components|vendor|site-packages
                       r"three|p5|chart|popper|underscore|moment)[^/]*\.js$", re.I)
 
 
+# JavaScript an experiment builds on rather than writes: bundles and the
+# folders tools put libraries in (PsychoJS exports, jsPsych plugins, built sites)
+JS_LIB_DIR = re.compile(r"(^|/)(lib|libs|dist|build|static|plugins?|assets|third[_-]?party|externals?)/", re.I)
+JS_LIB_NAME = re.compile(r"^(psychojs|jspsych|lab|phaser|pixi|mathjax|tone|howler|sweetalert|survey|"
+                         r"papaparse|crypto|polyfill|webgazer|fabric|konva|chart|highcharts)", re.I)
+JS_MAX = 200_000
+
+
+def is_library(path, lang, size):
+    """Whether a file is a copy of a library, not the authors' own code."""
+    if VENDORED.search(path):
+        return True
+    if lang in ("JavaScript", "TypeScript"):
+        name = path.rsplit("/", 1)[-1]
+        return size > JS_MAX or bool(JS_LIB_DIR.search(path) or JS_LIB_NAME.search(name))
+    return False
+
+
 def language(path):
     ext = path.rsplit(".", 1)[-1].lower() if "." in path.rsplit("/", 1)[-1] else ""
     return LANGS.get(ext)
@@ -107,7 +126,7 @@ def records(zf, prefix_in, prefix_out, depth=0):
                 pass
             continue
         lang = language(rel)
-        if not lang or info.file_size > MAX_FILE or VENDORED.search(rel):
+        if not lang or info.file_size > MAX_FILE or is_library(rel, lang, info.file_size):
             continue
         try:
             b = zf.read(info)

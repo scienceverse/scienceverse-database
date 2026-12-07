@@ -48,6 +48,8 @@ jobs:
           PCLOUD_TOKEN: ${{ secrets.PCLOUD_TOKEN }}
           PCLOUD_HOST: ${{ secrets.PCLOUD_HOST }}
         run: |
+          # zstandard compresses the code's texts (scripts/build_code_db.py)
+          python3 -m pip install --quiet zstandard
           mkdir -p _site
           cp -r site/. _site/
           python3 scripts/build_index.py --out _site/data --cache .crate_cache
