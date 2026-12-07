@@ -35,8 +35,8 @@
   let meta = null, crates = [], vars = null, varsLoading = null, stats = null, statsLoading = null;
   const S = {
     tab: "studies", q: "", src: "", limit: 50,
-    // studies
-    kinds: new Set(), ext: "", minRows: null, cov: 0, lic: false,
+    // studies: the options chosen in each facet (see FACETS), and one file format
+    facets: {}, ext: "",
     // variables
     level: 0, type: 0, role: 0, concept: 0, unit: 0, hasCodes: false, hasLabel: false,
     minN: null, mLo: null, mHi: null,
@@ -48,6 +48,57 @@
   const ROLES = ["", "measure", "identifier", "condition", "timestamp"];
   const unpack = (a) => ({ level: a % 5, type: Math.floor(a / 5) % 4, role: Math.floor(a / 20) % 5,
     unit: Math.floor(a / 100) % 5, concept: Math.floor(a / 500) });
+
+  // The studies' facets. Within a facet, a study matches when any chosen
+  // option holds for it; across facets, all must. Software and formats are
+  // told by the files' extensions (crates.json "x").
+  const hasExt = (c, xs) => (c.x || []).some((x) => xs.includes(x));
+  const byExtensions = (list) => list.map(([key, label, xs]) => ({ key, label, test: (c) => hasExt(c, xs) }));
+  const FACETS = [
+    { id: "kind", title: "Shares", options: KINDS.map((k, i) => ({ key: k, label: k, test: (c) => !!(c.kd && c.kd[i] > 0) })) },
+    { id: "docs", title: "Documentation", options: [
+      { key: "readme", label: "a README", test: (c) => !!c.rm },
+      { key: "codebook", label: "a codebook file", test: (c) => !!c.cb },
+      { key: "labelled", label: "labelled variables", test: (c) => c.cov > 0 }] },
+    { id: "analysis", title: "Analysis software", options: byExtensions([
+      ["r", "R", ["r", "rmd", "qmd", "rds", "rdata", "rda", "rproj"]],
+      ["python", "Python", ["py", "ipynb"]],
+      ["spss", "SPSS", ["sav", "zsav", "sps", "spv", "por"]],
+      ["stata", "Stata", ["dta", "do", "smcl"]],
+      ["sas", "SAS", ["sas", "sas7bdat", "xpt"]],
+      ["matlab", "MATLAB", ["m", "mat", "mlx"]],
+      ["jasp", "JASP", ["jasp"]],
+      ["jamovi", "jamovi", ["omv"]],
+      ["mplus", "Mplus", ["inp"]],
+      ["stan", "Stan", ["stan"]],
+      ["julia", "Julia", ["jl"]]]) },
+    { id: "experiment", title: "Experiment software", options: byExtensions([
+      ["qualtrics", "Qualtrics", ["qsf"]],
+      ["psychopy", "PsychoPy", ["psyexp"]],
+      ["inquisit", "Inquisit", ["iqx", "iqjs", "iqdat"]],
+      ["eprime", "E-Prime", ["es3", "ebs2", "edat3", "es2", "edat2"]],
+      ["opensesame", "OpenSesame", ["osexp"]]]) },
+    { id: "data", title: "Data formats", options: byExtensions([
+      ["csv", "CSV or TSV", ["csv", "tsv"]],
+      ["excel", "Excel or ODS", ["xlsx", "xls", "ods"]],
+      ["sav", "SPSS (.sav)", ["sav", "zsav", "por"]],
+      ["dta", "Stata (.dta)", ["dta"]],
+      ["rdata", "R data", ["rds", "rdata", "rda"]],
+      ["json", "JSON", ["json"]],
+      ["sasdata", "SAS data", ["sas7bdat", "xpt"]]]) },
+    { id: "rows", title: "Largest data table", options: [
+      ["lt50", "fewer than 50 rows", 0, 50], ["50", "50 – 199", 50, 200], ["200", "200 – 999", 200, 1000],
+      ["1000", "1,000 – 9,999", 1000, 10000], ["10000", "10,000 or more", 10000, Infinity]]
+      .map(([key, label, lo, hi]) => ({ key, label, test: (c) => c.N >= lo && c.N < hi })) },
+    { id: "cov", title: "Variables a codebook labels", options: [
+      ["none", "none", (v) => v === 0], ["some", "fewer than half", (v) => v > 0 && v < 50],
+      ["half", "half or more", (v) => v >= 50 && v < 80], ["most", "80% or more", (v) => v >= 80]]
+      .map(([key, label, f]) => ({ key, label, test: (c) => c.cov != null && f(c.cov) })) },
+    { id: "lic", title: "Licence", options: [
+      { key: "known", label: "known", test: (c) => !!c.lic && c.lic !== "unknown" },
+      { key: "unknown", label: "unknown", test: (c) => !c.lic || c.lic === "unknown" }] },
+  ];
+  let byExt = [];
   const PLACEHOLDER = {
     studies: "Search titles, authors and keywords",
     vars: "Search variable names, labels, questions, concepts and value codes",
@@ -71,12 +122,11 @@
     $("built").textContent = `The index was built on ${meta.built}.`;
     const srcs = Object.keys(meta.sources).sort();
     $("src").innerHTML = '<option value="">Every source</option>' + srcs.map((s) => `<option value="${esc(s)}">${esc(meta.labels[s] || s)} (${fmtInt(meta.sources[s])})</option>`).join("");
-    // the file formats, by the number of studies that share one
-    const byExt = {};
-    crates.forEach((c) => (c.x || []).forEach((x) => { byExt[x] = (byExt[x] || 0) + 1; }));
-    $("ext").innerHTML = '<option value="">Any file format</option>' + Object.entries(byExt)
-      .filter(([, n]) => n >= 3).sort((a, b) => b[1] - a[1]).slice(0, 80)
-      .map(([x, n]) => `<option value="${esc(x)}">.${esc(x)} (${fmtInt(n)})</option>`).join("");
+    // every file format, by the number of studies that share one (the facets'
+    // "Any other format")
+    const n = {};
+    crates.forEach((c) => (c.x || []).forEach((x) => { n[x] = (n[x] || 0) + 1; }));
+    byExt = Object.entries(n).filter(([, k]) => k >= 3).sort((a, b) => b[1] - a[1]).slice(0, 120);
     $("level").innerHTML = '<option value="0">Every level</option>' + LEVELS.slice(1).map((l, i) => `<option value="${i + 1}">${l}</option>`).join("");
     $("type").innerHTML = '<option value="0">Every type</option>' + TYPES.slice(1).map((l, i) => `<option value="${i + 1}">${l}</option>`).join("");
     $("role").innerHTML = '<option value="0">Every role</option>' + ROLES.slice(1).map((l, i) => `<option value="${i + 1}">${l}</option>`).join("");
@@ -87,25 +137,50 @@
   function render() {
     $("tab-studies").setAttribute("aria-selected", S.tab === "studies");
     $("tab-vars").setAttribute("aria-selected", S.tab === "vars");
-    $("f-studies").hidden = S.tab !== "studies";
+    $("facets").hidden = S.tab !== "studies";
+    $("layout").classList.toggle("no-facets", S.tab !== "studies");
     $("f-vars").hidden = S.tab !== "vars";
     $("q").placeholder = PLACEHOLDER[S.tab];
     if (S.tab === "studies") renderStudies(); else renderVars();
   }
 
-  function studyMatches(c, ts) {
+  // whether study c matches the search, the source, the file format and every
+  // facet but `skip` (a facet's own counts leave its own choices out)
+  function studyMatches(c, ts, skip) {
     if (S.src && c.src !== S.src) return false;
-    if (ts.length && !hit(c._t, ts)) return false;
-    for (const k of S.kinds) if (!(c.kd && c.kd[KINDS.indexOf(k)] > 0)) return false;
     if (S.ext && !(c.x || []).includes(S.ext)) return false;
-    if (S.minRows != null && !(c.N >= S.minRows)) return false;
-    if (S.cov && !(c.cov >= S.cov)) return false;
-    if (S.lic && (!c.lic || c.lic === "unknown")) return false;
-    return true;
+    for (const f of FACETS) {
+      if (f.id === skip) continue;
+      const chosen = S.facets[f.id];
+      if (chosen && chosen.size && !f.options.some((o) => chosen.has(o.key) && o.test(c))) return false;
+    }
+    return !ts.length || hit(c._t, ts);
+  }
+
+  function renderFacets(ts) {
+    const box = $("facets");
+    const focus = document.activeElement && box.contains(document.activeElement) ? document.activeElement.id : null;
+    const any = FACETS.some((f) => S.facets[f.id] && S.facets[f.id].size) || S.ext;
+    box.innerHTML = (any ? '<button class="clear" type="button" id="facet-clear">Clear all filters</button>' : "") +
+      FACETS.map((f) => {
+        const base = crates.filter((c) => studyMatches(c, ts, f.id));
+        const chosen = S.facets[f.id] || new Set();
+        const opts = f.options.map((o) => ({ o, n: base.reduce((k, c) => k + (o.test(c) ? 1 : 0), 0) }))
+          .filter(({ o, n }) => n > 0 || chosen.has(o.key));
+        if (!opts.length) return "";
+        return `<div class="facet"><h3>${esc(f.title)}</h3>${opts.map(({ o, n }) => {
+          const id = `fc-${f.id}-${o.key}`;
+          return `<label class="${n ? "" : "zero"}" for="${id}"><input type="checkbox" id="${id}" data-facet="${f.id}" data-key="${esc(o.key)}"${chosen.has(o.key) ? " checked" : ""}> ${esc(o.label)} <span class="c">${fmtInt(n)}</span></label>`;
+        }).join("")}</div>`;
+      }).join("") +
+      `<div class="facet"><h3>Any other file format</h3><select class="field" id="ext" aria-label="A file format">
+        <option value="">any</option>${byExt.map(([x, n]) => `<option value="${esc(x)}"${S.ext === x ? " selected" : ""}>.${esc(x)} (${fmtInt(n)})</option>`).join("")}</select></div>`;
+    if (focus && $(focus)) $(focus).focus();
   }
 
   function renderStudies() {
     const ts = terms(S.q);
+    renderFacets(ts);
     const list = crates.filter((c) => studyMatches(c, ts));
     $("count").textContent = `${fmtInt(list.length)} of ${fmtInt(crates.length)} studies`;
     if (!list.length) { $("results").innerHTML = '<div class="empty">No study matches. The Variables tab searches variable names, labels, questions and value codes.</div>'; return; }
@@ -391,13 +466,20 @@
   const numberOf = (el) => (el.value.trim() === "" || !isFinite(Number(el.value)) ? null : Number(el.value));
   $("q").addEventListener("input", (e) => later(() => { S.q = e.target.value; }));
   $("src").addEventListener("change", (e) => now(() => { S.src = e.target.value; }));
-  // studies
-  KINDS.slice(0, 4).forEach((k) => $("k-" + k).addEventListener("change", (e) =>
-    now(() => { if (e.target.checked) S.kinds.add(k); else S.kinds.delete(k); })));
-  $("ext").addEventListener("change", (e) => now(() => { S.ext = e.target.value; }));
-  $("min-rows").addEventListener("input", (e) => later(() => { S.minRows = numberOf(e.target); }));
-  $("cov").addEventListener("change", (e) => now(() => { S.cov = Number(e.target.value) || 0; }));
-  $("lic").addEventListener("change", (e) => now(() => { S.lic = e.target.checked; }));
+  // studies: the facets are drawn anew after each choice, so their events are
+  // handled on the column that holds them
+  $("facets").addEventListener("change", (e) => {
+    const el = e.target;
+    if (el.id === "ext") { now(() => { S.ext = el.value; }); return; }
+    if (!el.dataset.facet) return;
+    now(() => {
+      const set = S.facets[el.dataset.facet] || (S.facets[el.dataset.facet] = new Set());
+      if (el.checked) set.add(el.dataset.key); else set.delete(el.dataset.key);
+    });
+  });
+  $("facets").addEventListener("click", (e) => {
+    if (e.target.id === "facet-clear") now(() => { S.facets = {}; S.ext = ""; });
+  });
   // variables
   [["level", "level"], ["type", "type"], ["role", "role"], ["concept", "concept"], ["unit", "unit"]].forEach(([id, key]) =>
     $(id).addEventListener("change", (e) => now(() => { S[key] = Number(e.target.value) || 0; })));

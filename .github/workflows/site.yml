@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 120
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_2.outputs.page_url || steps.deployment_3.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -57,5 +57,26 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
+      # GitHub's publishing step fails now and then on GitHub's side ("No
+      # artifacts named github-pages were found"; actions/deploy-pages issues
+      # #418 and #451), as in psyarxiv_metacheck's pages.yml. Only the
+      # publishing is tried again, up to three times, not the upload: a second
+      # upload in the same run makes the files' lookup fail.
       - id: deployment
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Wait before publishing again
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 30
+      - id: deployment_2
+        name: Publish again (second try)
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Wait before publishing a last time
+        if: steps.deployment_2.outcome == 'failure'
+        run: sleep 90
+      - id: deployment_3
+        name: Publish again (third try)
+        if: steps.deployment_2.outcome == 'failure'
         uses: actions/deploy-pages@v4

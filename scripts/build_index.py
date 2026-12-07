@@ -275,6 +275,11 @@ def read_crate(path, local_file):
     exts = sorted({os.path.splitext(x["p"])[1].lower().lstrip(".") for x in files} - {""})
     largest = max((x["n"] for x in files if isinstance(x.get("n"), (int, float))), default=None)
     coverage = round(100 * sum(1 for v in variables if v.get("label")) / len(variables)) if variables else None
+    # a README, and a file named as a codebook (data dictionary, variable list)
+    names = [x["p"].rsplit("/", 1)[-1].lower() for x in files]
+    has_readme = any(n.startswith("readme") or n.startswith("read me") or n.startswith("read_me") for n in names)
+    has_codebook = any(re.search(r"code ?book|data ?dictionary|variable[ _-]?(list|description)|meta ?data", n)
+                       for n in names)
     summary = scrub({k: v for k, v in {
         "id": slug, "src": src, "key": key, "t": title,
         "a": [p["name"] for p in people if p.get("name")],
@@ -287,6 +292,8 @@ def read_crate(path, local_file):
         "x": exts or None,
         "N": largest,
         "cov": coverage,
+        "rm": 1 if has_readme else None,
+        "cb": 1 if has_codebook else None,
         "ver": m.group(1) if m else None,
     }.items() if v is not None})
     detail = scrub({
