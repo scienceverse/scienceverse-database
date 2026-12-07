@@ -1,0 +1,348 @@
+"""Build the search index of the Scienceverse database from RO-Crates.
+
+Finds every ro-crate-metadata.json under the given folders of pCloud (or of
+a local copy of them), reads it, and writes the files the website reads:
+
+  data/meta.json            when the index was built, and the totals
+  data/crates.json          one row per crate: title, authors, source, counts
+  data/vars.json            every variable, column by column, for the search
+  data/crate/<slug>.json    one crate in full: its files, variables and study
+
+A crate is any ro-crate-metadata.json metacheck wrote, by repo_file_metadata()
+or FAIR_repo(). Its folder's name is its key ("235xv_v1", "1009") and the
+folder above that its source ("psyarxiv", "researchbox"). Of the crate's
+people the site shows names, ORCIDs and affiliations, not their email
+addresses; what comes from the shared files is shown as the crate has it.
+
+Online (the GitHub Action), with the secrets PCLOUD_TOKEN and PCLOUD_HOST (as
+psyarxiv-reproducibility uses them; the token's root is pCloud's folder
+Applications/metacheck):
+    python scripts/build_index.py --out _site/data --cache .crate_cache
+
+Locally, from the folder pCloud's drive shows as Applications/metacheck:
+    python scripts/build_index.py --out site/data --local "P:/Applications/metacheck"
+
+Only a crate whose pCloud hash changed is downloaded again (the cache holds
+the others, by hash).
+"""
+import argparse
+import datetime
+import json
+import os
+import re
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+ROOTS = ["/metacheck_downloads", "/rocrates"]
+CRATE = "ro-crate-metadata.json"
+UA = "scienceverse-database-index/1.0"
+SOURCES = {"psyarxiv": "PsyArXiv", "medrxiv": "medRxiv", "researchbox": "ResearchBox"}
+# a variable's level of measurement in vars.json (0: none)
+LEVELS = {"nominal": 1, "ordinal": 2, "interval": 3, "ratio": 4}
+
+
+# ── pCloud ────────────────────────────────────────────────────────────────────
+
+def pcloud_call(method, params, tries=4):
+    # the key goes in the address, which is never printed
+    url = (f"https://{os.environ['PCLOUD_HOST']}/{method}?"
+           + urllib.parse.urlencode(dict(params, access_token=os.environ["PCLOUD_TOKEN"])))
+    for k in range(tries):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=120) as r:
+                res = json.load(r)
+            if res.get("result") != 0:
+                raise RuntimeError(f"{method}: pCloud answered {res.get('result')} {res.get('error')}")
+            return res
+        except (OSError, ValueError) as e:
+            if k == tries - 1:
+                raise RuntimeError(f"{method}: {e}") from None
+            time.sleep(2 ** k)
+
+
+def pcloud_crates(root):
+    """Every crate under `root` on pCloud: (path, fileid, hash)."""
+    try:
+        meta = pcloud_call("listfolder", {"path": root, "recursive": 1})["metadata"]
+    except RuntimeError as e:
+        print(f"{root}: {e}", file=sys.stderr)
+        return []
+    out = []
+
+    def walk(item, path):
+        for c in item.get("contents") or []:
+            p = f"{path}/{c['name']}"
+            if c.get("isfolder"):
+                walk(c, p)
+            elif c["name"] == CRATE:
+                out.append((p, c["fileid"], str(c.get("hash", c.get("modified", "")))))
+    walk(meta, root.rstrip("/"))
+    return out
+
+
+def pcloud_read(fileid):
+    link = pcloud_call("getfilelink", {"fileid": fileid})
+    req = urllib.request.Request(f"https://{link['hosts'][0]}{link['path']}", headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=300) as r:
+        return r.read()
+
+
+def remote_crates(roots, cache):
+    os.makedirs(cache, exist_ok=True)
+    found = [c for r in roots for c in pcloud_crates(r)]
+    print(f"{len(found)} crates on pCloud", flush=True)
+    fetched = 0
+    keep = {re.sub(r"[^A-Za-z0-9_-]", "_", h) + ".json" for _, _, h in found}
+    # a crate pCloud no longer has, or has changed, leaves the cache
+    for old in os.listdir(cache):
+        if old not in keep:
+            os.remove(os.path.join(cache, old))
+    for path, fileid, h in found:
+        cached = os.path.join(cache, re.sub(r"[^A-Za-z0-9_-]", "_", h) + ".json")
+        if not os.path.exists(cached):
+            try:
+                data = pcloud_read(fileid)
+                json.loads(data)
+            except (RuntimeError, OSError, ValueError) as e:
+                print(f"{path}: not read ({e})", file=sys.stderr)
+                continue
+            with open(cached, "wb") as f:
+                f.write(data)
+            fetched += 1
+        yield path, cached
+    print(f"{fetched} crates downloaded, the others from the cache", flush=True)
+
+
+def local_crates(base, roots):
+    for r in roots:
+        top = os.path.join(base, *r.strip("/").split("/"))
+        for d, _, files in os.walk(top):
+            if CRATE in files:
+                rel = os.path.relpath(os.path.join(d, CRATE), base).replace(os.sep, "/")
+                yield "/" + rel, os.path.join(d, CRATE)
+
+
+# ── reading a crate ───────────────────────────────────────────────────────────
+
+def types(e):
+    t = e.get("@type", [])
+    return t if isinstance(t, list) else [t]
+
+
+def ref_ids(x):
+    if x is None:
+        return []
+    x = x if isinstance(x, list) else [x]
+    return [y["@id"] for y in x if isinstance(y, dict) and "@id" in y]
+
+
+def decode(p):
+    try:
+        return urllib.parse.unquote(p)
+    except Exception:
+        return p
+
+
+# the fields of the crate's own people that the site leaves out: an author's
+# email address and contact point. What comes from the shared files (a
+# variable's labels and example values) is shown exactly as the crate has it:
+# the data are public as their authors shared them, and are never changed.
+PRIVATE = {"email", "contactPoint"}
+
+
+def scrub(x):
+    """The same value without email fields or contact points."""
+    if isinstance(x, dict):
+        return {k: scrub(v) for k, v in x.items() if k not in PRIVATE}
+    if isinstance(x, list):
+        return [scrub(v) for v in x]
+    return x
+
+
+def num(x):
+    try:
+        v = float(x)
+        return int(v) if v.is_integer() else round(v, 6)
+    except (TypeError, ValueError):
+        return None
+
+
+def read_crate(path, local_file):
+    with open(local_file, encoding="utf-8") as f:
+        crate = json.load(f)
+    graph = [e for e in crate.get("@graph", []) if isinstance(e, dict)]
+    graph = [e for e in graph if "ContactPoint" not in types(e)]
+    by_id = {e.get("@id"): e for e in graph}
+    root = by_id.get("./", {})
+    parts = path.strip("/").split("/")
+    key = parts[-2] if len(parts) >= 2 else "crate"
+    src = parts[-3] if len(parts) >= 3 else "other"
+    src_label = SOURCES.get(src, src)
+
+    title = root.get("name")
+    if not isinstance(title, str) or not title.strip() or title in ("box", key, "downloaded"):
+        title = f"{src_label} {key}"
+    people = []
+    for i in ref_ids(root.get("author")):
+        p = by_id.get(i, {})
+        if "Person" in types(p):
+            people.append({k: v for k, v in {
+                "name": p.get("name"),
+                "orcid": i if i.startswith("https://orcid.org/") else None,
+                "affiliation": p.get("affiliation") if isinstance(p.get("affiliation"), str) else None,
+            }.items() if v})
+    doi = (ref_ids(root.get("citation")) or [None])[0]
+    lic = root.get("license")
+    if isinstance(lic, dict):
+        lic = lic.get("@id") or lic.get("name")
+    kw = root.get("keywords") or []
+    kw = [k for k in (kw if isinstance(kw, list) else [kw]) if isinstance(k, str)]
+    m = re.search(r"metacheck ([0-9][0-9.]*[0-9])", root.get("description") or "")
+
+    files, file_at = [], {}
+    for e in graph:
+        if "File" not in types(e):
+            continue
+        file_at[e["@id"]] = len(files)
+        files.append({k: v for k, v in {
+            "p": decode(e["@id"]),
+            "s": num(e.get("contentSize")),
+            "f": e.get("encodingFormat"),
+            "k": e.get("metacheck:dataType"),
+            "h": e.get("sha256"),
+            "u": e.get("contentUrl"),
+            "st": e.get("metacheck:stored"),
+            "r": e.get("metacheck:notStoredReason"),
+            "n": num(e.get("caseQuantity")),
+            "v": num(e.get("metacheck:variableCount")),
+            "lang": (ref_ids(e.get("programmingLanguage")) or [None])[0],
+        }.items() if v is not None})
+
+    variables = []
+    for e in graph:
+        if "PropertyValue" not in types(e) or not str(e.get("@id", "")).startswith("#variable"):
+            continue
+        src_file = (ref_ids(e.get("metacheck:sourceFile")) or [None])[0]
+        stats = e.get("summaryStatistic") if isinstance(e.get("summaryStatistic"), dict) else {}
+        codes = e.get("codeList") if isinstance(e.get("codeList"), list) else []
+        variables.append({k: v for k, v in {
+            "name": e.get("name"),
+            "label": e.get("description"),
+            "question": e.get("questionText"),
+            "level": e.get("classificationLevel"),
+            "rep": e.get("metacheck:representation"),
+            "role": e.get("metacheck:role"),
+            "concept": e.get("concept"),
+            "unit": e.get("unitText"),
+            "sheet": e.get("metacheck:sheet"),
+            "file": file_at.get(src_file),
+            "stats": {k: num(v) for k, v in stats.items() if num(v) is not None} or None,
+            "min": num(e.get("minValue")),
+            "max": num(e.get("maxValue")),
+            "codes": [[str(c.get("value")), str(c.get("name"))] for c in codes if isinstance(c, dict)] or None,
+            "missing": e.get("missingValue"),
+            "examples": e.get("metacheck:sampleValues") or e.get("valuePattern"),
+            "label_from": e.get("metacheck:labelSource"),
+            "quality": e.get("metacheck:quality"),
+        }.items() if v is not None and v != ""})
+
+    # how the study was run, as the crate gives it (mostly "unknown")
+    study = [scrub({k: v for k, v in e.items() if k != "@type"} | {"type": types(e)})
+             for e in graph if set(types(e)) & {"ResearchProject", "CreateAction", "Grant"}]
+
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "-", f"{src}-{key}").strip("-")
+    summary = scrub({k: v for k, v in {
+        "id": slug, "src": src, "key": key, "t": title,
+        "a": [p["name"] for p in people if p.get("name")],
+        "doi": doi, "kw": kw or None, "d": root.get("datePublished"), "lic": lic,
+        "nf": len(files),
+        "ns": sum(1 for x in files if x.get("st") is False),
+        "nt": sum(1 for x in files if x.get("v")),
+        "nv": len(variables),
+        "ver": m.group(1) if m else None,
+    }.items() if v is not None})
+    detail = scrub({
+        "id": slug, "src": src, "src_label": src_label, "key": key, "title": title,
+        "authors": people, "doi": doi, "url": root.get("url"), "keywords": kw,
+        "licence": lic, "date": root.get("datePublished"), "description": root.get("description"),
+        "metacheck": m.group(1) if m else None,
+        "files": files, "variables": variables, "study": study,
+    })
+    return summary, detail
+
+
+# ── the index ─────────────────────────────────────────────────────────────────
+
+def build(crates, out):
+    os.makedirs(os.path.join(out, "crate"), exist_ok=True)
+    # vars.json, column by column; a label and a file are numbers into the
+    # lists L and F, which hold each distinct text once (labels repeat: a
+    # survey platform's own columns are in many studies)
+    rows, cols = [], {"c": [], "n": [], "l": [], "lv": [], "f": [], "L": [], "F": []}
+    at = {"L": {}, "F": {}}
+
+    def code(table, text):
+        if text not in at[table]:
+            at[table][text] = len(cols[table])
+            cols[table].append(text)
+        return at[table][text]
+    seen = set()
+    for path, local_file in crates:
+        try:
+            summary, detail = read_crate(path, local_file)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            print(f"{path}: skipped ({e})", file=sys.stderr)
+            continue
+        if summary["id"] in seen:
+            print(f"{path}: a crate with the id {summary['id']} is already in the index", file=sys.stderr)
+            continue
+        seen.add(summary["id"])
+        i = len(rows)
+        rows.append(summary)
+        with open(os.path.join(out, "crate", summary["id"] + ".json"), "w", encoding="utf-8") as f:
+            json.dump(detail, f, ensure_ascii=False, separators=(",", ":"))
+        for v in detail["variables"]:
+            cols["c"].append(i)
+            cols["n"].append(v.get("name") or "")
+            cols["l"].append(code("L", v.get("label") or v.get("question") or ""))
+            cols["lv"].append(LEVELS.get(v.get("level"), 0))
+            fi = v.get("file")
+            cols["f"].append(code("F", detail["files"][fi]["p"].rsplit("/", 1)[-1] if fi is not None else ""))
+    with open(os.path.join(out, "crates.json"), "w", encoding="utf-8") as f:
+        json.dump(rows, f, ensure_ascii=False, separators=(",", ":"))
+    with open(os.path.join(out, "vars.json"), "w", encoding="utf-8") as f:
+        json.dump(cols, f, ensure_ascii=False, separators=(",", ":"))
+    by_src = {}
+    for r in rows:
+        by_src[r["src"]] = by_src.get(r["src"], 0) + 1
+    meta = {"built": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+            "crates": len(rows), "files": sum(r["nf"] for r in rows),
+            "variables": len(cols["n"]), "sources": by_src,
+            "labels": {s: SOURCES.get(s, s) for s in by_src}}
+    with open(os.path.join(out, "meta.json"), "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False)
+    print(f"index: {meta['crates']} crates, {meta['files']} files, {meta['variables']} variables", flush=True)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--local", help="the local folder that is pCloud's Applications/metacheck")
+    ap.add_argument("--roots", default=",".join(ROOTS))
+    ap.add_argument("--cache", default=".crate_cache")
+    a = ap.parse_args()
+    roots = [r for r in a.roots.split(",") if r]
+    if a.local:
+        crates = list(local_crates(a.local, roots))
+    else:
+        if not (os.environ.get("PCLOUD_TOKEN") and os.environ.get("PCLOUD_HOST")):
+            sys.exit("PCLOUD_TOKEN and PCLOUD_HOST are not set")
+        crates = list(remote_crates(roots, a.cache))
+    build(crates, a.out)
+
+
+if __name__ == "__main__":
+    main()

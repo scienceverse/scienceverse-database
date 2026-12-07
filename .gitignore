@@ -1,0 +1,6 @@
+# made by the scripts, never committed
+work/
+site/data/
+_site/
+.crate_cache/
+__pycache__/

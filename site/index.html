@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Scienceverse Database</title>
+<meta name="description" content="Search the files and variables of shared research data, described by metacheck as RO-Crates.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="#">Scienceverse <span>Database</span></a>
+    <p class="lede" id="lede">Search the files and variables of shared research data.</p>
+  </header>
+
+  <section id="search-view">
+    <div class="searchbar">
+      <input id="q" class="field big" type="search" autocomplete="off"
+             placeholder="Search titles, authors, keywords, variable names and labels" aria-label="Search">
+    </div>
+    <div class="controls">
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" id="tab-studies" aria-selected="true" type="button">Studies</button>
+        <button class="tab" role="tab" id="tab-vars" aria-selected="false" type="button">Variables</button>
+      </div>
+      <div class="filters">
+        <select class="field" id="src" aria-label="Source"><option value="">Every source</option></select>
+        <select class="field" id="level" aria-label="Level of measurement" hidden>
+          <option value="">Every level</option>
+          <option>nominal</option><option>ordinal</option><option>interval</option><option>ratio</option>
+        </select>
+        <label class="check"><input type="checkbox" id="has-data"> With data tables</label>
+      </div>
+    </div>
+    <p class="count" id="count" aria-live="polite"></p>
+    <div id="results"></div>
+  </section>
+
+  <section id="crate-view" hidden></section>
+
+  <footer class="foot">
+    <p>Each study is described by an RO-Crate (<span class="mono">ro-crate-metadata.json</span>) that
+      <a href="https://www.scienceverse.org/metacheck/">metacheck</a> wrote from the files its authors shared.
+      Names of variables, labels and example values come from those files, as their authors shared them.
+      <span id="built"></span></p>
+  </footer>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

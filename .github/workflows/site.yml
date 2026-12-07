@@ -1,0 +1,61 @@
+# Builds the search index from the RO-Crates on pCloud (scripts/build_index.py)
+# and publishes it with the website (site/) on GitHub Pages. The index is not
+# committed: each run makes it anew, from the crates pCloud has then.
+#
+# Runs every night, after each push to main, and by hand (Actions tab, "Run
+# workflow"). Needs the repository secrets PCLOUD_TOKEN and PCLOUD_HOST, the
+# pCloud key whose root is the folder Applications/metacheck (as
+# psyarxiv_metacheck uses them; made by scripts/pcloud_login.py in
+# medrxiv_metacheck). Downloaded crates are kept in the Actions cache by their
+# pCloud hash, so a run downloads only the crates that are new or changed.
+name: Build and publish the site
+
+on:
+  schedule:
+    - cron: "41 3 * * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore the downloaded crates
+        uses: actions/cache@v4
+        with:
+          path: .crate_cache
+          key: crates-${{ github.run_id }}
+          restore-keys: crates-
+
+      - name: Build the index
+        env:
+          PCLOUD_TOKEN: ${{ secrets.PCLOUD_TOKEN }}
+          PCLOUD_HOST: ${{ secrets.PCLOUD_HOST }}
+        run: |
+          mkdir -p _site
+          cp -r site/. _site/
+          python3 scripts/build_index.py --out _site/data --cache .crate_cache
+          du -sh _site
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
