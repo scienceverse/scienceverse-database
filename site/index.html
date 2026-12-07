@@ -5,18 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Scienceverse Database</title>
 <meta name="description" content="Search the files and variables of shared research data, described by metacheck as RO-Crates.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600&display=swap">
+<link rel="icon" type="image/png" href="images/logo.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="wrap">
-  <header class="top">
-    <a class="brand" href="#">Scienceverse <span>Database</span></a>
-    <p class="lede" id="lede">Search the files and variables of shared research data.</p>
-  </header>
 
-  <section id="search-view">
+<p class="checked-count" id="lede"></p>
+
+<header class="masthead">
+  <a href="#"><img class="logo" src="images/logo.png" alt="Metacheck logo" width="76" height="88"></a>
+  <h1>Scienceverse Database</h1>
+</header>
+
+<main>
+  <p class="intro">The Scienceverse Database lets you search the files, variables and code that researchers shared with their studies. Each study is described by an RO-Crate that <a href="https://github.com/scienceverse/metacheck" target="_blank" rel="noopener">Metacheck</a> wrote from the files themselves: every file, every variable with its label, codes and statistics, and what the code does. The studies come from <a href="https://researchbox.org" target="_blank" rel="noopener">ResearchBox</a> and from the repositories linked in PsyArXiv preprints that Metacheck <a href="https://lakens.github.io/psyarxiv_metacheck/" target="_blank" rel="noopener">checked</a>. The descriptions are automated: they miss things and get things wrong, so check a study's own files before you rely on them. If you find an error, please <a href="https://github.com/scienceverse/scienceverse-database/issues" target="_blank" rel="noopener">leave an issue on GitHub</a>.</p>
+
+  <section class="tool" id="search-view">
     <div class="searchbar">
       <input id="q" class="field big" type="search" autocomplete="off"
              placeholder="Search titles, authors and keywords" aria-label="Search">
@@ -56,15 +60,15 @@
     </div>
   </section>
 
-  <section id="crate-view" hidden></section>
+  <section class="tool" id="crate-view" hidden></section>
+</main>
 
-  <footer class="foot">
-    <p>Each study is described by an RO-Crate (<span class="mono">ro-crate-metadata.json</span>) that
-      <a href="https://www.scienceverse.org/metacheck/">metacheck</a> wrote from the files its authors shared.
-      Names of variables, labels and example values come from those files, as their authors shared them.
-      <span id="built"></span></p>
-  </footer>
-</div>
+<footer>
+  <p>Metacheck is open source software by <a href="https://github.com/scienceverse" target="_blank" rel="noopener">scienceverse</a>.
+    Names of variables, labels and example values come from the studies' own files, as their authors shared them.
+    <span id="built"></span></p>
+</footer>
+
 <script src="app.js"></script>
 </body>
 </html>

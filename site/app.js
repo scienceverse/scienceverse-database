@@ -128,7 +128,7 @@
       return;
     }
     crates.forEach((c) => { c._t = [c.t, (c.a || []).join(" "), (c.kw || []).join(" "), c.key, c.src].join(" ").toLowerCase(); });
-    $("lede").innerHTML = `Search <b>${fmtInt(meta.crates)}</b> studies, <b>${fmtInt(meta.files)}</b> files and <b>${fmtInt(meta.variables)}</b> variables of shared research data.`;
+    $("lede").textContent = `${fmtInt(meta.crates)} studies, ${fmtInt(meta.variables)} variables`;
     $("built").textContent = `The index was built on ${meta.built}.`;
     const srcs = Object.keys(meta.sources).sort();
     $("src").innerHTML = '<option value="">Every source</option>' + srcs.map((s) => `<option value="${esc(s)}">${esc(meta.labels[s] || s)} (${fmtInt(meta.sources[s])})</option>`).join("");
@@ -484,11 +484,11 @@
 
   async function showCodeText(btn) {
     const box = btn.parentElement;
-    if (box.querySelector(".src")) { box.querySelector(".src").remove(); btn.textContent = "Show the whole file"; return; }
+    if (box.querySelector(".codefile")) { box.querySelector(".codefile").remove(); btn.textContent = "Show the whole file"; return; }
     btn.textContent = "Loading …";
     const text = await textOf(Number(btn.dataset.block), Number(btn.dataset.part));
     const pre = document.createElement("pre");
-    pre.className = "src";
+    pre.className = "codefile";
     const rx = markRegex(S.q.trim());
     pre.innerHTML = text.split(/\r?\n/).map((l) => markIn(l, rx)).join("\n");
     box.appendChild(pre);
