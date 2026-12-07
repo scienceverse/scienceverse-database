@@ -36,7 +36,7 @@
   const S = {
     tab: "studies", q: "", src: "", limit: 50,
     // studies: the options chosen in each facet (see FACETS), and one file format
-    facets: {}, ext: "",
+    facets: {}, ext: "", pkg: "",
     // variables
     level: 0, type: 0, role: 0, concept: 0, unit: 0, hasCodes: false, hasLabel: false,
     minN: null, mLo: null, mHi: null,
@@ -94,11 +94,20 @@
       ["none", "none", (v) => v === 0], ["some", "fewer than half", (v) => v > 0 && v < 50],
       ["half", "half or more", (v) => v >= 50 && v < 80], ["most", "80% or more", (v) => v >= 80]]
       .map(([key, label, f]) => ({ key, label, test: (c) => c.cov != null && f(c.cov) })) },
+    // what the study's code does (scripts/code_features.py; crates.json "mt", "rx")
+    { id: "methods", title: "Methods in the code", options: [
+      "regression", "correlation", "t-tests", "ANOVA", "mixed models", "chi-square tests", "reliability",
+      "mediation and moderation", "SEM and factor analysis", "non-parametric tests", "meta-analysis",
+      "Bayesian models", "power analysis", "equivalence tests", "machine learning"]
+      .map((m) => ({ key: m, label: m, test: (c) => !!(c.mt && c.mt.includes(m)) })) },
+    { id: "code", title: "Code", options: [
+      { key: "has", label: "code we could read", test: (c) => !!(c.lg && c.lg.length) },
+      { key: "missing", label: "reads a data file the study does not share", test: (c) => c.rx > 0 }] },
     { id: "lic", title: "Licence", options: [
       { key: "known", label: "known", test: (c) => !!c.lic && c.lic !== "unknown" },
       { key: "unknown", label: "unknown", test: (c) => !c.lic || c.lic === "unknown" }] },
   ];
-  let byExt = [];
+  let byExt = [], topPackages = [];
   const PLACEHOLDER = {
     studies: "Search titles, authors and keywords",
     vars: "Search variable names, labels, questions, concepts and value codes",
@@ -127,6 +136,10 @@
     const n = {};
     crates.forEach((c) => (c.x || []).forEach((x) => { n[x] = (n[x] || 0) + 1; }));
     byExt = Object.entries(n).filter(([, k]) => k >= 3).sort((a, b) => b[1] - a[1]).slice(0, 120);
+    // the packages the studies' code loads, for the package filter's suggestions
+    const p = {};
+    crates.forEach((c) => (c.pk || []).forEach((x) => { p[x] = (p[x] || 0) + 1; }));
+    topPackages = Object.entries(p).filter(([, k]) => k >= 2).sort((a, b) => b[1] - a[1]).slice(0, 400);
     $("level").innerHTML = '<option value="0">Every level</option>' + LEVELS.slice(1).map((l, i) => `<option value="${i + 1}">${l}</option>`).join("");
     $("type").innerHTML = '<option value="0">Every type</option>' + TYPES.slice(1).map((l, i) => `<option value="${i + 1}">${l}</option>`).join("");
     $("role").innerHTML = '<option value="0">Every role</option>' + ROLES.slice(1).map((l, i) => `<option value="${i + 1}">${l}</option>`).join("");
@@ -149,6 +162,7 @@
   function studyMatches(c, ts, skip) {
     if (S.src && c.src !== S.src) return false;
     if (S.ext && !(c.x || []).includes(S.ext)) return false;
+    if (S.pkg && !(c.pk || []).some((p) => p.toLowerCase() === S.pkg)) return false;
     for (const f of FACETS) {
       if (f.id === skip) continue;
       const chosen = S.facets[f.id];
@@ -160,7 +174,7 @@
   function renderFacets(ts) {
     const box = $("facets");
     const focus = document.activeElement && box.contains(document.activeElement) ? document.activeElement.id : null;
-    const any = FACETS.some((f) => S.facets[f.id] && S.facets[f.id].size) || S.ext;
+    const any = FACETS.some((f) => S.facets[f.id] && S.facets[f.id].size) || S.ext || S.pkg;
     box.innerHTML = (any ? '<button class="clear" type="button" id="facet-clear">Clear all filters</button>' : "") +
       FACETS.map((f) => {
         const base = crates.filter((c) => studyMatches(c, ts, f.id));
@@ -173,9 +187,15 @@
           return `<label class="${n ? "" : "zero"}" for="${id}"><input type="checkbox" id="${id}" data-facet="${f.id}" data-key="${esc(o.key)}"${chosen.has(o.key) ? " checked" : ""}> ${esc(o.label)} <span class="c">${fmtInt(n)}</span></label>`;
         }).join("")}</div>`;
       }).join("") +
+      `<div class="facet"><h3>A package the code loads</h3><input class="field" id="pkg" list="pkg-list" placeholder="lme4, lavaan, pandas …" aria-label="A package the code loads" value="${esc(S.pkgShown || "")}">
+        <datalist id="pkg-list">${topPackages.map(([p, n]) => `<option value="${esc(p)}">${fmtInt(n)} studies</option>`).join("")}</datalist></div>` +
       `<div class="facet"><h3>Any other file format</h3><select class="field" id="ext" aria-label="A file format">
         <option value="">any</option>${byExt.map(([x, n]) => `<option value="${esc(x)}"${S.ext === x ? " selected" : ""}>.${esc(x)} (${fmtInt(n)})</option>`).join("")}</select></div>`;
-    if (focus && $(focus)) $(focus).focus();
+    if (focus && $(focus)) {
+      const el = $(focus);
+      el.focus();
+      if (el.tagName === "INPUT" && el.type !== "checkbox") el.setSelectionRange(el.value.length, el.value.length);
+    }
   }
 
   function renderStudies() {
@@ -391,6 +411,7 @@
           <td class="n">${f.n != null ? fmtInt(f.n) : ""}</td><td class="n">${f.v ? fmtInt(f.v) : ""}</td>
           <td>${f.st === true ? '<span class="chip">stored</span>' : f.st === false ? `<span class="chip warn">not stored</span> <span class="muted">${esc(f.r || "")}</span>` : ""}</td></tr>`).join("")}
       </tbody></table></div></section>
+      ${codeSection(d.code)}
       ${studySection(d.study || [])}
     </article>`;
     window.scrollTo(0, 0);
@@ -440,6 +461,21 @@
     });
   }
 
+  // what the study's code does, found with patterns in its code files
+  function codeSection(code) {
+    if (!code || !code.files) return "";
+    const chips = (xs) => xs.map((x) => `<span class="chip">${esc(x)}</span>`).join(" ");
+    const kv = (k, v) => (v ? `<dt>${k}</dt><dd>${v}</dd>` : "");
+    return `<section><h2>Code</h2><dl class="kv">
+      ${kv("Files read", fmtInt(code.files))}
+      ${kv("Languages", chips(code.langs || []))}
+      ${kv("Methods", chips(code.methods || []))}
+      ${kv("Packages", chips(code.packages || []))}
+      ${kv("Data files it reads", (code.reads || []).map((r) => `<span class="mono">${esc(r)}</span>`).join(", "))}
+      ${kv("Not in the study", (code.missing || []).length ? `<span class="unknown">${(code.missing).map(esc).join(", ")}</span>` : "")}
+    </dl><p class="muted" style="font-size:13px;margin:6px 0 0">Found with patterns in the code, not by running it: a call in a comment counts too, and a file name built while the code runs is missed.</p></section>`;
+  }
+
   // how the study was run: the fields the authors are asked to fill in
   function studySection(study) {
     if (!study.length) return "";
@@ -478,7 +514,13 @@
     });
   });
   $("facets").addEventListener("click", (e) => {
-    if (e.target.id === "facet-clear") now(() => { S.facets = {}; S.ext = ""; });
+    if (e.target.id === "facet-clear") now(() => { S.facets = {}; S.ext = ""; S.pkg = ""; S.pkgShown = ""; });
+  });
+  // the package filter applies as one types (after a pause), on its exact name
+  $("facets").addEventListener("input", (e) => {
+    if (e.target.id !== "pkg") return;
+    const v = e.target.value;
+    later(() => { S.pkgShown = v; S.pkg = v.trim().toLowerCase(); });
   });
   // variables
   [["level", "level"], ["type", "type"], ["role", "role"], ["concept", "concept"], ["unit", "unit"]].forEach(([id, key]) =>

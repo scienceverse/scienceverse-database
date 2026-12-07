@@ -27,6 +27,7 @@ the others, by hash).
 """
 import argparse
 import datetime
+import gzip
 import json
 import os
 import re
@@ -35,8 +36,12 @@ import time
 import urllib.parse
 import urllib.request
 
+from code_features import features
+
 ROOTS = ["/metacheck_downloads", "/rocrates"]
 CRATE = "ro-crate-metadata.json"
+# the code of a study, beside its crate (scripts/extract_code.py)
+CODE = "code.jsonl.gz"
 UA = "scienceverse-database-index/1.0"
 SOURCES = {"psyarxiv": "PsyArXiv", "medrxiv": "medRxiv", "researchbox": "ResearchBox"}
 # a variable's level of measurement, type and role in vars.json (0: none)
@@ -68,7 +73,8 @@ def pcloud_call(method, params, tries=4):
 
 
 def pcloud_crates(root):
-    """Every crate under `root` on pCloud: (path, fileid, hash)."""
+    """Every crate under `root` on pCloud: (path, fileid, hash, code), where
+    code is (fileid, hash) of the code.jsonl.gz beside it, or None."""
     try:
         meta = pcloud_call("listfolder", {"path": root, "recursive": 1})["metadata"]
     except RuntimeError as e:
@@ -77,12 +83,15 @@ def pcloud_crates(root):
     out = []
 
     def walk(item, path):
+        names = {c["name"]: c for c in item.get("contents") or [] if not c.get("isfolder")}
+        if CRATE in names:
+            c = names[CRATE]
+            code = names.get(CODE)
+            out.append((f"{path}/{CRATE}", c["fileid"], str(c.get("hash", c.get("modified", ""))),
+                        (code["fileid"], str(code.get("hash", code.get("modified", "")))) if code else None))
         for c in item.get("contents") or []:
-            p = f"{path}/{c['name']}"
             if c.get("isfolder"):
-                walk(c, p)
-            elif c["name"] == CRATE:
-                out.append((p, c["fileid"], str(c.get("hash", c.get("modified", "")))))
+                walk(c, f"{path}/{c['name']}")
     walk(meta, root.rstrip("/"))
     return out
 
@@ -95,29 +104,45 @@ def pcloud_read(fileid):
 
 
 def remote_crates(roots, cache):
+    """Each crate on pCloud as (path, local copy, local copy of its code.jsonl.gz
+    or None), downloaded into `cache` unless a file of the same pCloud hash is
+    there already."""
     os.makedirs(cache, exist_ok=True)
     found = [c for r in roots for c in pcloud_crates(r)]
-    print(f"{len(found)} crates on pCloud", flush=True)
-    fetched = 0
-    keep = {re.sub(r"[^A-Za-z0-9_-]", "_", h) + ".json" for _, _, h in found}
-    # a crate pCloud no longer has, or has changed, leaves the cache
+    print(f"{len(found)} crates on pCloud, {sum(1 for c in found if c[3])} with their code", flush=True)
+    name = lambda h, ext: re.sub(r"[^A-Za-z0-9_-]", "_", h) + ext
+    keep = {name(h, ".json") for _, _, h, _ in found} | {name(c[1], ".jsonl.gz") for *_, c in found if c}
+    # a file pCloud no longer has, or has changed, leaves the cache
     for old in os.listdir(cache):
         if old not in keep:
             os.remove(os.path.join(cache, old))
-    for path, fileid, h in found:
-        cached = os.path.join(cache, re.sub(r"[^A-Za-z0-9_-]", "_", h) + ".json")
-        if not os.path.exists(cached):
+    fetched = 0
+
+    def get(fileid, cached, check):
+        nonlocal fetched
+        if os.path.exists(cached):
+            return cached
+        data = pcloud_read(fileid)
+        check(data)
+        with open(cached, "wb") as f:
+            f.write(data)
+        fetched += 1
+        return cached
+
+    for path, fileid, h, code in found:
+        try:
+            crate = get(fileid, os.path.join(cache, name(h, ".json")), json.loads)
+        except (RuntimeError, OSError, ValueError) as e:
+            print(f"{path}: not read ({e})", file=sys.stderr)
+            continue
+        code_file = None
+        if code:
             try:
-                data = pcloud_read(fileid)
-                json.loads(data)
-            except (RuntimeError, OSError, ValueError) as e:
-                print(f"{path}: not read ({e})", file=sys.stderr)
-                continue
-            with open(cached, "wb") as f:
-                f.write(data)
-            fetched += 1
-        yield path, cached
-    print(f"{fetched} crates downloaded, the others from the cache", flush=True)
+                code_file = get(code[0], os.path.join(cache, name(code[1], ".jsonl.gz")), gzip.decompress)
+            except (RuntimeError, OSError, ValueError, EOFError) as e:
+                print(f"{path}: its code not read ({e})", file=sys.stderr)
+        yield path, crate, code_file
+    print(f"{fetched} files downloaded, the others from the cache", flush=True)
 
 
 def local_crates(base, roots):
@@ -126,7 +151,7 @@ def local_crates(base, roots):
         for d, _, files in os.walk(top):
             if CRATE in files:
                 rel = os.path.relpath(os.path.join(d, CRATE), base).replace(os.sep, "/")
-                yield "/" + rel, os.path.join(d, CRATE)
+                yield "/" + rel, os.path.join(d, CRATE), (os.path.join(d, CODE) if CODE in files else None)
 
 
 # ── reading a crate ───────────────────────────────────────────────────────────
@@ -184,7 +209,7 @@ def sig(x, digits=4):
     return int(v) if v.is_integer() and abs(v) < 1e15 else v
 
 
-def read_crate(path, local_file):
+def read_crate(path, local_file, code_file=None):
     with open(local_file, encoding="utf-8") as f:
         crate = json.load(f)
     graph = [e for e in crate.get("@graph", []) if isinstance(e, dict)]
@@ -280,6 +305,16 @@ def read_crate(path, local_file):
     has_readme = any(n.startswith("readme") or n.startswith("read me") or n.startswith("read_me") for n in names)
     has_codebook = any(re.search(r"code ?book|data ?dictionary|variable[ _-]?(list|description)|meta ?data", n)
                        for n in names)
+    # what the study's code does (scripts/code_features.py), and the data files
+    # it reads that the study does not share (by file name)
+    code = None
+    if code_file:
+        with gzip.open(code_file, "rt", encoding="utf-8") as f:
+            recs = [json.loads(line) for line in f if line.strip()]
+        code = features(recs)
+        shared = {x["p"].rsplit("/", 1)[-1].lower() for x in files}
+        code["missing"] = [r for r in code["reads"] if r.lower() not in shared]
+        code["files"] = len(recs)
     summary = scrub({k: v for k, v in {
         "id": slug, "src": src, "key": key, "t": title,
         "a": [p["name"] for p in people if p.get("name")],
@@ -294,6 +329,10 @@ def read_crate(path, local_file):
         "cov": coverage,
         "rm": 1 if has_readme else None,
         "cb": 1 if has_codebook else None,
+        "lg": code["langs"] if code and code["langs"] else None,
+        "pk": code["packages"] if code and code["packages"] else None,
+        "mt": code["methods"] if code and code["methods"] else None,
+        "rx": len(code["missing"]) if code and code["missing"] else None,
         "ver": m.group(1) if m else None,
     }.items() if v is not None})
     detail = scrub({
@@ -301,7 +340,7 @@ def read_crate(path, local_file):
         "authors": people, "doi": doi, "url": root.get("url"), "keywords": kw,
         "licence": lic, "date": root.get("datePublished"), "description": root.get("description"),
         "metacheck": m.group(1) if m else None,
-        "files": files, "variables": variables, "study": study,
+        "files": files, "variables": variables, "study": study, "code": code,
     })
     return summary, detail
 
@@ -336,9 +375,9 @@ def build(crates, out):
             cols[table].append(text)
         return at[table][text]
     seen = set()
-    for path, local_file in crates:
+    for path, local_file, code_file in crates:
         try:
-            summary, detail = read_crate(path, local_file)
+            summary, detail = read_crate(path, local_file, code_file)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             print(f"{path}: skipped ({e})", file=sys.stderr)
             continue
