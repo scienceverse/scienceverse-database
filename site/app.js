@@ -32,9 +32,26 @@
     return null;
   }
 
-  let meta = null, crates = [], vars = null, varsLoading = null;
-  const S = { tab: "studies", q: "", src: "", level: "", hasData: false, limit: 50 };
+  let meta = null, crates = [], vars = null, varsLoading = null, stats = null, statsLoading = null;
+  const S = {
+    tab: "studies", q: "", src: "", limit: 50,
+    // studies
+    kinds: new Set(), ext: "", minRows: null, cov: 0, lic: false,
+    // variables
+    level: 0, type: 0, role: 0, concept: 0, unit: 0, hasCodes: false, hasLabel: false,
+    minN: null, mLo: null, mHi: null,
+  };
   const PAGE = { studies: 50, vars: 100 };
+  // the kinds of file in crates.json's "kd", and the numbers packed in vars.json's "a"
+  const KINDS = ["data", "code", "documentation", "materials", "output"];
+  const TYPES = ["", "numeric", "text", "datetime"];
+  const ROLES = ["", "measure", "identifier", "condition", "timestamp"];
+  const unpack = (a) => ({ level: a % 5, type: Math.floor(a / 5) % 4, role: Math.floor(a / 20) % 5,
+    unit: Math.floor(a / 100) % 5, concept: Math.floor(a / 500) });
+  const PLACEHOLDER = {
+    studies: "Search titles, authors and keywords",
+    vars: "Search variable names, labels, questions, concepts and value codes",
+  };
 
   async function getJSON(url) {
     const r = await fetch(url);
@@ -54,42 +71,100 @@
     $("built").textContent = `The index was built on ${meta.built}.`;
     const srcs = Object.keys(meta.sources).sort();
     $("src").innerHTML = '<option value="">Every source</option>' + srcs.map((s) => `<option value="${esc(s)}">${esc(meta.labels[s] || s)} (${fmtInt(meta.sources[s])})</option>`).join("");
+    // the file formats, by the number of studies that share one
+    const byExt = {};
+    crates.forEach((c) => (c.x || []).forEach((x) => { byExt[x] = (byExt[x] || 0) + 1; }));
+    $("ext").innerHTML = '<option value="">Any file format</option>' + Object.entries(byExt)
+      .filter(([, n]) => n >= 3).sort((a, b) => b[1] - a[1]).slice(0, 80)
+      .map(([x, n]) => `<option value="${esc(x)}">.${esc(x)} (${fmtInt(n)})</option>`).join("");
+    $("level").innerHTML = '<option value="0">Every level</option>' + LEVELS.slice(1).map((l, i) => `<option value="${i + 1}">${l}</option>`).join("");
+    $("type").innerHTML = '<option value="0">Every type</option>' + TYPES.slice(1).map((l, i) => `<option value="${i + 1}">${l}</option>`).join("");
+    $("role").innerHTML = '<option value="0">Every role</option>' + ROLES.slice(1).map((l, i) => `<option value="${i + 1}">${l}</option>`).join("");
     route();
   }
 
-  // ── search ──────────────────────────────────────────────────────────────────
+  // ── studies ─────────────────────────────────────────────────────────────────
   function render() {
     $("tab-studies").setAttribute("aria-selected", S.tab === "studies");
     $("tab-vars").setAttribute("aria-selected", S.tab === "vars");
-    $("level").hidden = S.tab !== "vars";
+    $("f-studies").hidden = S.tab !== "studies";
+    $("f-vars").hidden = S.tab !== "vars";
+    $("q").placeholder = PLACEHOLDER[S.tab];
     if (S.tab === "studies") renderStudies(); else renderVars();
+  }
+
+  function studyMatches(c, ts) {
+    if (S.src && c.src !== S.src) return false;
+    if (ts.length && !hit(c._t, ts)) return false;
+    for (const k of S.kinds) if (!(c.kd && c.kd[KINDS.indexOf(k)] > 0)) return false;
+    if (S.ext && !(c.x || []).includes(S.ext)) return false;
+    if (S.minRows != null && !(c.N >= S.minRows)) return false;
+    if (S.cov && !(c.cov >= S.cov)) return false;
+    if (S.lic && (!c.lic || c.lic === "unknown")) return false;
+    return true;
   }
 
   function renderStudies() {
     const ts = terms(S.q);
-    const list = crates.filter((c) => (!S.src || c.src === S.src) && (!S.hasData || c.nv > 0) && (!ts.length || hit(c._t, ts)));
-    $("count").textContent = `${fmtInt(list.length)} of ${fmtInt(crates.length)} studies` + (ts.length ? " (titles, authors, keywords)" : "");
-    if (!list.length) { $("results").innerHTML = '<div class="empty">No study matches. Try the Variables tab to search variable names and labels.</div>'; return; }
-    $("results").innerHTML = '<div class="list">' + list.slice(0, S.limit).map((c) => `
+    const list = crates.filter((c) => studyMatches(c, ts));
+    $("count").textContent = `${fmtInt(list.length)} of ${fmtInt(crates.length)} studies`;
+    if (!list.length) { $("results").innerHTML = '<div class="empty">No study matches. The Variables tab searches variable names, labels, questions and value codes.</div>'; return; }
+    $("results").innerHTML = '<div class="list">' + list.slice(0, S.limit).map((c) => {
+      const kinds = KINDS.map((k, i) => (c.kd && c.kd[i] ? `<span class="chip k">${fmtInt(c.kd[i])} ${k}</span>` : "")).join("");
+      return `
       <a class="study" href="#/s/${esc(c.id)}">
         <h3>${esc(c.t)}</h3>
         ${c.a && c.a.length ? `<div class="who">${esc(c.a.slice(0, 8).join(", "))}${c.a.length > 8 ? ", …" : ""}</div>` : ""}
         <div class="meta"><span class="chip src">${esc(meta.labels[c.src] || c.src)} ${esc(c.key)}</span>
           <span>${fmtInt(c.nf)} files</span>${c.ns ? `<span>${fmtInt(c.ns)} not stored</span>` : ""}
-          <span>${fmtInt(c.nt)} data tables</span><span>${fmtInt(c.nv)} variables</span></div>
-      </a>`).join("") + "</div>" + moreButton(list.length);
+          <span>${fmtInt(c.nt)} data tables</span><span>${fmtInt(c.nv)} variables</span>
+          ${c.N != null ? `<span>largest table ${fmtInt(c.N)} rows</span>` : ""}
+          ${c.cov != null ? `<span>${c.cov}% labelled</span>` : ""}</div>
+        ${kinds ? `<div class="facts-line">${kinds}</div>` : ""}
+      </a>`;
+    }).join("") + "</div>" + moreButton(list.length);
   }
 
+  // ── variables ───────────────────────────────────────────────────────────────
   async function loadVars() {
     if (vars) return vars;
     if (!varsLoading) varsLoading = getJSON("data/vars.json").then((v) => {
-      // a label and a file are numbers into v.L and v.F (build_index.py)
-      const Ll = v.L.map((s) => s.toLowerCase());
-      v._t = v.n.map((n, i) => n.toLowerCase() + " " + Ll[v.l[i]]);
+      // texts are numbers into v.L, v.K, v.U, v.D and v.F (build_index.py)
+      v._n = v.n.map((s) => s.toLowerCase());
+      v._L = v.L.map((s) => s.toLowerCase());
+      v._K = v.K.map((s) => s.toLowerCase().replace(/_/g, " "));
+      v._D = v.D.map((s) => s.toLowerCase());
+      v._a = v.a.map(unpack);
       vars = v;
+      $("concept").innerHTML = '<option value="0">Every concept</option>' + v.K.map((k, i) => [k, i]).slice(1)
+        .sort((a, b) => a[0].localeCompare(b[0])).map(([k, i]) => `<option value="${i}">${esc(k.replace(/_/g, " "))}</option>`).join("");
+      $("unit").innerHTML = '<option value="0">Every unit</option>' + v.U.slice(1).map((u, i) => `<option value="${i + 1}">${esc(u)}</option>`).join("");
+      // the statistics, for the N and mean filters and the summary column
+      loadStats();
       return v;
     });
     return varsLoading;
+  }
+
+  function loadStats() {
+    if (!statsLoading) statsLoading = getJSON("data/vars_stats.json").then((s) => {
+      stats = s;
+      if (S.tab === "vars" && !$("search-view").hidden) renderVars();
+      return s;
+    }).catch(() => null);
+    return statsLoading;
+  }
+
+  // which variables hold each search term: in the name, or in a label,
+  // question, concept or value code (each text is checked once, not once per
+  // variable that has it)
+  function termTests(ts) {
+    return ts.map((t) => ({
+      t,
+      L: vars._L.map((s) => s.includes(t)),
+      K: vars._K.map((s) => s.includes(t)),
+      D: vars._D.map((s) => s.includes(t)),
+    }));
   }
 
   async function renderVars() {
@@ -99,27 +174,63 @@
       try { await loadVars(); } catch (e) { $("results").innerHTML = `<div class="empty">The variables could not be loaded (${esc(e.message)}).</div>`; return; }
       if (S.tab !== "vars") return;
     }
-    const ts = terms(S.q);
+    const needStats = S.minN != null || S.mLo != null || S.mHi != null;
+    if (needStats && !stats) {
+      $("count").textContent = "Loading the variables' statistics …";
+      await loadStats();
+      if (!stats) { $("results").innerHTML = '<div class="empty">The statistics could not be loaded.</div>'; return; }
+    }
+    const tests = termTests(terms(S.q));
     const out = [];
     let total = 0;
-    for (let i = 0; i < vars.n.length; i++) {
-      const c = crates[vars.c[i]];
-      if (S.src && c.src !== S.src) continue;
-      if (S.level && vars.lv[i] !== LEVELS.indexOf(S.level)) continue;
-      if (ts.length && !hit(vars._t[i], ts)) continue;
+    const V = vars;
+    for (let i = 0; i < V.n.length; i++) {
+      const a = V._a[i];
+      if (S.level && a.level !== S.level) continue;
+      if (S.type && a.type !== S.type) continue;
+      if (S.role && a.role !== S.role) continue;
+      if (S.concept && a.concept !== S.concept) continue;
+      if (S.unit && a.unit !== S.unit) continue;
+      if (S.hasCodes && !V.d[i]) continue;
+      if (S.hasLabel && !V.l[i]) continue;
+      if (S.src && crates[V.c[i]].src !== S.src) continue;
+      if (needStats) {
+        if (S.minN != null && !(stats.N[i] >= S.minN)) continue;
+        if (S.mLo != null && !(stats.m[i] >= S.mLo)) continue;
+        if (S.mHi != null && !(stats.m[i] <= S.mHi)) continue;
+      }
+      let ok = true;
+      for (const x of tests) {
+        if (!(V._n[i].includes(x.t) || x.L[V.l[i]] || x.L[V.q[i]] || x.K[a.concept] || x.D[V.d[i]])) { ok = false; break; }
+      }
+      if (!ok) continue;
       total++;
       if (out.length < S.limit) out.push(i);
     }
-    $("count").textContent = `${fmtInt(total)} of ${fmtInt(vars.n.length)} variables` + (ts.length ? " (names and labels)" : "");
+    $("count").textContent = `${fmtInt(total)} of ${fmtInt(V.n.length)} variables`;
     if (!total) { $("results").innerHTML = '<div class="empty">No variable matches.</div>'; return; }
-    $("results").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Variable</th><th>Label</th><th>Level</th><th>Study</th><th>File</th></tr></thead><tbody>` +
+    $("results").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Variable</th><th>Label or question</th><th>Kind</th><th>N</th><th>Summary</th><th>Study</th><th>File</th></tr></thead><tbody>` +
       out.map((i) => {
-        const c = crates[vars.c[i]];
-        return `<tr><td class="vn">${esc(vars.n[i])}</td><td class="lab">${esc(vars.L[vars.l[i]])}</td>
-          <td>${vars.lv[i] ? `<span class="chip">${esc(LEVELS[vars.lv[i]])}</span>` : ""}</td>
-          <td><a href="#/s/${esc(c.id)}/${encodeURIComponent(vars.n[i])}">${esc(c.t)}</a></td>
-          <td class="path">${esc(vars.F[vars.f[i]])}</td></tr>`;
+        const c = crates[V.c[i]], a = V._a[i];
+        const label = V.L[V.l[i]], question = V.L[V.q[i]], codes = V.D[V.d[i]];
+        const chips = [LEVELS[a.level], TYPES[a.type], a.role > 1 ? ROLES[a.role] : "", V.K[a.concept].replace(/_/g, " "), V.U[a.unit]]
+          .filter(Boolean).map((x) => `<span class="chip">${esc(x)}</span>`).join(" ");
+        return `<tr><td class="vn">${esc(V.n[i])}</td>
+          <td class="lab">${esc(label)}${question && question !== label ? `<div class="vq">${esc(question)}</div>` : ""}
+            ${codes ? `<div class="codes-inline">${esc(codes.length > 160 ? codes.slice(0, 160) + " …" : codes)}</div>` : ""}</td>
+          <td>${chips}</td>
+          <td class="n">${stats && stats.N[i] != null ? fmtInt(stats.N[i]) : ""}</td>
+          <td class="n">${stats ? statSummary(i) : '<span class="muted">…</span>'}</td>
+          <td><a href="#/s/${esc(c.id)}/${encodeURIComponent(V.n[i])}">${esc(c.t)}</a></td>
+          <td class="path">${esc(V.F[V.f[i]])}</td></tr>`;
       }).join("") + "</tbody></table></div>" + moreButton(total);
+  }
+
+  function statSummary(i) {
+    const m = stats.m[i], s = stats.s[i], lo = stats.lo[i], hi = stats.hi[i];
+    if (m != null) return `M ${fmtNum(m)}${s != null ? ` · SD ${fmtNum(s)}` : ""}`;
+    if (lo != null || hi != null) return `${fmtNum(lo)} – ${fmtNum(hi)}`;
+    return "";
   }
 
   function moreButton(total) {
@@ -275,10 +386,26 @@
   window.addEventListener("hashchange", route);
 
   let timer = null;
-  $("q").addEventListener("input", (e) => { clearTimeout(timer); timer = setTimeout(() => { S.q = e.target.value; S.limit = PAGE[S.tab]; render(); }, 150); });
-  $("src").addEventListener("change", (e) => { S.src = e.target.value; S.limit = PAGE[S.tab]; render(); });
-  $("level").addEventListener("change", (e) => { S.level = e.target.value; S.limit = PAGE[S.tab]; render(); });
-  $("has-data").addEventListener("change", (e) => { S.hasData = e.target.checked; S.limit = PAGE[S.tab]; render(); });
+  const later = (fn) => { clearTimeout(timer); timer = setTimeout(() => { fn(); S.limit = PAGE[S.tab]; render(); }, 200); };
+  const now = (fn) => { fn(); S.limit = PAGE[S.tab]; render(); };
+  const numberOf = (el) => (el.value.trim() === "" || !isFinite(Number(el.value)) ? null : Number(el.value));
+  $("q").addEventListener("input", (e) => later(() => { S.q = e.target.value; }));
+  $("src").addEventListener("change", (e) => now(() => { S.src = e.target.value; }));
+  // studies
+  KINDS.slice(0, 4).forEach((k) => $("k-" + k).addEventListener("change", (e) =>
+    now(() => { if (e.target.checked) S.kinds.add(k); else S.kinds.delete(k); })));
+  $("ext").addEventListener("change", (e) => now(() => { S.ext = e.target.value; }));
+  $("min-rows").addEventListener("input", (e) => later(() => { S.minRows = numberOf(e.target); }));
+  $("cov").addEventListener("change", (e) => now(() => { S.cov = Number(e.target.value) || 0; }));
+  $("lic").addEventListener("change", (e) => now(() => { S.lic = e.target.checked; }));
+  // variables
+  [["level", "level"], ["type", "type"], ["role", "role"], ["concept", "concept"], ["unit", "unit"]].forEach(([id, key]) =>
+    $(id).addEventListener("change", (e) => now(() => { S[key] = Number(e.target.value) || 0; })));
+  $("has-codes").addEventListener("change", (e) => now(() => { S.hasCodes = e.target.checked; }));
+  $("has-label").addEventListener("change", (e) => now(() => { S.hasLabel = e.target.checked; }));
+  $("min-n").addEventListener("input", (e) => later(() => { S.minN = numberOf(e.target); }));
+  $("m-lo").addEventListener("input", (e) => later(() => { S.mLo = numberOf(e.target); }));
+  $("m-hi").addEventListener("input", (e) => later(() => { S.mHi = numberOf(e.target); }));
   $("tab-studies").addEventListener("click", () => { S.tab = "studies"; S.limit = PAGE.studies; render(); });
   $("tab-vars").addEventListener("click", () => { S.tab = "vars"; S.limit = PAGE.vars; render(); });
   $("results").addEventListener("click", (e) => { if (e.target.closest("[data-more]")) { S.limit += PAGE[S.tab]; render(); } });

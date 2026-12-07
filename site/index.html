@@ -19,21 +19,43 @@
   <section id="search-view">
     <div class="searchbar">
       <input id="q" class="field big" type="search" autocomplete="off"
-             placeholder="Search titles, authors, keywords, variable names and labels" aria-label="Search">
+             placeholder="Search titles, authors and keywords" aria-label="Search">
     </div>
     <div class="controls">
       <div class="tabs" role="tablist">
         <button class="tab" role="tab" id="tab-studies" aria-selected="true" type="button">Studies</button>
         <button class="tab" role="tab" id="tab-vars" aria-selected="false" type="button">Variables</button>
       </div>
-      <div class="filters">
-        <select class="field" id="src" aria-label="Source"><option value="">Every source</option></select>
-        <select class="field" id="level" aria-label="Level of measurement" hidden>
-          <option value="">Every level</option>
-          <option>nominal</option><option>ordinal</option><option>interval</option><option>ratio</option>
-        </select>
-        <label class="check"><input type="checkbox" id="has-data"> With data tables</label>
-      </div>
+      <select class="field" id="src" aria-label="Source"><option value="">Every source</option></select>
+    </div>
+
+    <div class="filters" id="f-studies">
+      <span class="flabel">Shares</span>
+      <label class="check"><input type="checkbox" id="k-data"> data</label>
+      <label class="check"><input type="checkbox" id="k-code"> code</label>
+      <label class="check"><input type="checkbox" id="k-documentation"> documentation</label>
+      <label class="check"><input type="checkbox" id="k-materials"> materials</label>
+      <select class="field" id="ext" aria-label="A file format"><option value="">Any file format</option></select>
+      <label class="num">Largest table ≥ <input class="field" id="min-rows" type="number" min="0" step="1" inputmode="numeric" placeholder="rows"></label>
+      <select class="field" id="cov" aria-label="Variables labelled by a codebook">
+        <option value="">Any codebook coverage</option>
+        <option value="1">Some variables labelled</option>
+        <option value="50">At least half labelled</option>
+        <option value="80">At least 80% labelled</option>
+      </select>
+      <label class="check"><input type="checkbox" id="lic"> Licence known</label>
+    </div>
+
+    <div class="filters" id="f-vars" hidden>
+      <select class="field" id="level" aria-label="Level of measurement"><option value="">Every level</option></select>
+      <select class="field" id="type" aria-label="Type"><option value="">Every type</option></select>
+      <select class="field" id="role" aria-label="Role"><option value="">Every role</option></select>
+      <select class="field" id="concept" aria-label="Concept"><option value="">Every concept</option></select>
+      <select class="field" id="unit" aria-label="Unit"><option value="">Every unit</option></select>
+      <label class="check"><input type="checkbox" id="has-codes"> Has value codes</label>
+      <label class="check"><input type="checkbox" id="has-label"> Has a label</label>
+      <label class="num">N ≥ <input class="field" id="min-n" type="number" min="0" step="1" inputmode="numeric"></label>
+      <label class="num">Mean <input class="field" id="m-lo" type="number" step="any" placeholder="from"> to <input class="field" id="m-hi" type="number" step="any" placeholder="to"></label>
     </div>
     <p class="count" id="count" aria-live="polite"></p>
     <div id="results"></div>

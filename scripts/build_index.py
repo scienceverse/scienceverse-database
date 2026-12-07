@@ -39,8 +39,12 @@ ROOTS = ["/metacheck_downloads", "/rocrates"]
 CRATE = "ro-crate-metadata.json"
 UA = "scienceverse-database-index/1.0"
 SOURCES = {"psyarxiv": "PsyArXiv", "medrxiv": "medRxiv", "researchbox": "ResearchBox"}
-# a variable's level of measurement in vars.json (0: none)
+# a variable's level of measurement, type and role in vars.json (0: none)
 LEVELS = {"nominal": 1, "ordinal": 2, "interval": 3, "ratio": 4}
+TYPES = {"numeric": 1, "text": 2, "datetime": 3}
+ROLES = {"measure": 1, "identifier": 2, "condition": 3, "timestamp": 4}
+# the kinds of file metacheck tells apart, in the order of crates.json's "kd"
+KINDS = ["data", "code", "documentation", "materials", "output"]
 
 
 # ── pCloud ────────────────────────────────────────────────────────────────────
@@ -170,6 +174,16 @@ def num(x):
         return None
 
 
+def sig(x, digits=4):
+    """A number with `digits` significant digits (smaller vars.json), or None."""
+    if not isinstance(x, (int, float)) or isinstance(x, bool):
+        return None
+    if isinstance(x, int) or x == 0:
+        return x
+    v = float(f"{x:.{digits}g}")
+    return int(v) if v.is_integer() and abs(v) < 1e15 else v
+
+
 def read_crate(path, local_file):
     with open(local_file, encoding="utf-8") as f:
         crate = json.load(f)
@@ -254,6 +268,13 @@ def read_crate(path, local_file):
              for e in graph if set(types(e)) & {"ResearchProject", "CreateAction", "Grant"}]
 
     slug = re.sub(r"[^A-Za-z0-9_-]+", "-", f"{src}-{key}").strip("-")
+    # what the study shares, for the studies' filters: the number of files of
+    # each kind, the formats (extensions), the largest data table (rows), and
+    # the share of its variables a codebook labels
+    kinds = [sum(1 for x in files if x.get("k") == k) for k in KINDS]
+    exts = sorted({os.path.splitext(x["p"])[1].lower().lstrip(".") for x in files} - {""})
+    largest = max((x["n"] for x in files if isinstance(x.get("n"), (int, float))), default=None)
+    coverage = round(100 * sum(1 for v in variables if v.get("label")) / len(variables)) if variables else None
     summary = scrub({k: v for k, v in {
         "id": slug, "src": src, "key": key, "t": title,
         "a": [p["name"] for p in people if p.get("name")],
@@ -262,6 +283,10 @@ def read_crate(path, local_file):
         "ns": sum(1 for x in files if x.get("st") is False),
         "nt": sum(1 for x in files if x.get("v")),
         "nv": len(variables),
+        "kd": kinds,
+        "x": exts or None,
+        "N": largest,
+        "cov": coverage,
         "ver": m.group(1) if m else None,
     }.items() if v is not None})
     detail = scrub({
@@ -278,11 +303,25 @@ def read_crate(path, local_file):
 
 def build(crates, out):
     os.makedirs(os.path.join(out, "crate"), exist_ok=True)
-    # vars.json, column by column; a label and a file are numbers into the
-    # lists L and F, which hold each distinct text once (labels repeat: a
-    # survey platform's own columns are in many studies)
-    rows, cols = [], {"c": [], "n": [], "l": [], "lv": [], "f": [], "L": [], "F": []}
-    at = {"L": {}, "F": {}}
+    # vars.json, column by column, one entry per variable:
+    #   c  the study (its place in crates.json)     n  the name
+    #   l  the label, q the question (numbers into L)
+    #   d  the value codes (into D)                 f  the file's name (into F)
+    #   a  level + 5 * type + 20 * role + 100 * unit + 500 * concept: the
+    #      numbers of LEVELS, TYPES and ROLES (0: none), the unit's place in U
+    #      and the concept's in K, in one number
+    # vars_stats.json, in the same order: N observed values, m mean, s SD,
+    # lo minimum, hi maximum (null: none). The site loads it after vars.json,
+    # as only the N and mean filters and the summary column need it.
+    # The lists L, K, U, D and F hold each distinct text once, entry 0 being
+    # "" (labels, questions and code lists repeat: a survey platform's own
+    # columns and a scale's response options are in many studies).
+    tables = ["L", "K", "U", "D", "F"]
+    rows = []
+    cols = {k: [] for k in ["c", "n", "l", "q", "d", "f", "a"]}
+    cols.update({t: [""] for t in tables})
+    stats = {k: [] for k in ["N", "m", "s", "lo", "hi"]}
+    at = {t: {"": 0} for t in tables}
 
     def code(table, text):
         if text not in at[table]:
@@ -305,16 +344,30 @@ def build(crates, out):
         with open(os.path.join(out, "crate", summary["id"] + ".json"), "w", encoding="utf-8") as f:
             json.dump(detail, f, ensure_ascii=False, separators=(",", ":"))
         for v in detail["variables"]:
-            cols["c"].append(i)
-            cols["n"].append(v.get("name") or "")
-            cols["l"].append(code("L", v.get("label") or v.get("question") or ""))
-            cols["lv"].append(LEVELS.get(v.get("level"), 0))
+            st = v.get("stats") or {}
+            codes = "; ".join(f"{a} = {b}" for a, b in v.get("codes") or [])
             fi = v.get("file")
-            cols["f"].append(code("F", detail["files"][fi]["p"].rsplit("/", 1)[-1] if fi is not None else ""))
+            attrs = (LEVELS.get(v.get("level"), 0) + 5 * TYPES.get(v.get("rep"), 0)
+                     + 20 * ROLES.get(v.get("role"), 0) + 100 * code("U", v.get("unit") or "")
+                     + 500 * code("K", v.get("concept") or ""))
+            for k, val in [
+                    ("c", i), ("n", v.get("name") or ""),
+                    ("l", code("L", v.get("label") or "")), ("q", code("L", v.get("question") or "")),
+                    ("d", code("D", codes)),
+                    ("f", code("F", detail["files"][fi]["p"].rsplit("/", 1)[-1] if fi is not None else "")),
+                    ("a", attrs)]:
+                cols[k].append(val)
+            for k, val in [("N", st.get("n")), ("m", sig(st.get("mean"))), ("s", sig(st.get("sd"))),
+                           ("lo", sig(v.get("min"))), ("hi", sig(v.get("max")))]:
+                stats[k].append(val)
     with open(os.path.join(out, "crates.json"), "w", encoding="utf-8") as f:
         json.dump(rows, f, ensure_ascii=False, separators=(",", ":"))
+    if len(cols["U"]) > 5:
+        raise RuntimeError(f"{len(cols['U'])} units: vars.json's packed number 'a' holds at most 5")
     with open(os.path.join(out, "vars.json"), "w", encoding="utf-8") as f:
         json.dump(cols, f, ensure_ascii=False, separators=(",", ":"))
+    with open(os.path.join(out, "vars_stats.json"), "w", encoding="utf-8") as f:
+        json.dump(stats, f, ensure_ascii=False, separators=(",", ":"))
     by_src = {}
     for r in rows:
         by_src[r["src"]] = by_src.get(r["src"], 0) + 1

@@ -6,7 +6,13 @@ study is described by an RO-Crate (`ro-crate-metadata.json`) that
 authors shared, with `repo_file_metadata()` or `FAIR_repo()`.
 
 The site has two kinds of pages:
-- a search over studies (by title, author, keyword) and over variables (by name and label);
+- a search over **studies**, by title, author and keyword. Its filters:
+  - the kinds of file a study shares (data, code, documentation, materials);
+  - a file format (`.sav`, `.qsf`, `.psyexp`, ...);
+  - the size of its largest data table;
+  - the share of its variables a codebook labels;
+  - whether its licence is known.
+- a search over **variables**, by name, label, question text, concept and value codes (so "strongly agree" finds every item with that response option). Its filters: level of measurement, type, role, concept, unit, having value codes or a label, a minimum N, and a range for the mean.
 - a page per study, with its files, its variables and how the study was run.
 
 ## How it works
