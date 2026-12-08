@@ -9,6 +9,8 @@
 # metacheck's repo_file_metadata(), with the preprint as the paper (title,
 # DOI, keywords, authors, and its references with their Crossref matches,
 # from preprint_papers.py), so it is the RO-Crate FAIR_repo() also writes.
+# Each file has the address it can be downloaded from and its repository's,
+# from the list of files the report site's check stored.
 #
 # A preprint whose crate this version of metacheck already wrote (see the
 # log) is skipped, so a stopped run can be started again. Each preprint's
@@ -66,6 +68,16 @@ as_paper <- function(id, p) {
   paper
 }
 
+# the list of files of the preprint's repositories (repo_check's, from
+# preprint_papers.py) as a table, NULL without one: with it, each file of the
+# crate gets the address it can be downloaded from
+file_listing <- function(p) {
+  if (!length(p$files)) return(NULL)
+  fields <- unique(unlist(lapply(p$files, names)))
+  as.data.frame(stats::setNames(lapply(fields, function(f)
+    vapply(p$files, function(x) as.character(x[[f]] %||% NA_character_)[1], character(1))), fields))
+}
+
 log_cols <- c("id", "status", "files", "variables", "seconds", "metacheck", "when", "error")
 done <- if (file.exists(log_path)) utils::read.csv(log_path, colClasses = "character") else NULL
 already <- if (is.data.frame(done)) done$id[done$status %in% c("written", "no repository files", "no files.zip") &
@@ -102,7 +114,9 @@ for (id in ids) {
         # one preprint may not take more than an hour
         setTimeLimit(elapsed = 3600, transient = TRUE)
         on.exit(setTimeLimit(elapsed = Inf), add = TRUE)
-        path <- repo_file_metadata(repo, out, paper = as_paper(id, paper_details(id)), quiet = TRUE)
+        details <- paper_details(id)
+        path <- repo_file_metadata(repo, out, paper = as_paper(id, details),
+                                   listing = file_listing(details), quiet = TRUE)
         setTimeLimit(elapsed = Inf)
         g <- jsonlite::fromJSON(path, simplifyVector = FALSE)[["@graph"]]
         ty <- vapply(g, function(e) paste(unlist(e[["@type"]]), collapse = "+"), "")

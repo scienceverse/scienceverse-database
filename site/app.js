@@ -616,6 +616,16 @@
   // What a row of a data table is: one unit (a participant) per row, several
   // rows per unit, or not told; with the variable that identifies the unit and
   // how that was told. A table without column names has no variables listed.
+  // where a file can be got: a link to the file itself, else to the archive
+  // it was unpacked from, else to its repository (`fallback`: the study's)
+  function getFile(f, fallback) {
+    const web = (u) => typeof u === "string" && /^https?:\/\//.test(u);
+    if (web(f.u)) return `<a href="${esc(f.u)}" rel="noopener">Download</a>`;
+    if (web(f.au)) return `<a href="${esc(f.au)}" rel="noopener">Download the archive it is in</a>`;
+    const r = web(f.ru) ? f.ru : web(fallback) ? fallback : null;
+    return r ? `<a href="${esc(r)}" rel="noopener">Open the repository</a>` : "";
+  }
+
   function rowOf(f) {
     if (!f.tk) return "";
     if (f.tk === "no column names") return `<span class="chip warn">no column names</span> <span class="muted">the file has no row of column names, so its ${f.cc != null ? fmtInt(f.cc) + " " : ""}columns are not listed as variables</span>`;
@@ -690,9 +700,9 @@
           <input class="field" id="cv-q" type="search" placeholder="Search this study's variables" aria-label="Search this study's variables">
           <select class="field" id="cv-level" aria-label="Level"><option value="">Every level</option>${[...new Set(vs.map((v) => v.level).filter(Boolean))].sort().map((l) => `<option>${esc(l)}</option>`).join("")}</select>
           <span class="muted" id="cv-count"></span>${nParts > 1 ? '<button class="btn" type="button" id="cv-all">Load all variables</button>' : ""}</div><div class="table-wrap" id="cv-table"></div>` : '<p class="muted">No data table of this study was read.</p>'}</section>
-      <section><h2>Files</h2><div class="table-wrap"><table><thead><tr><th>Path</th><th>Kind</th><th>Size</th><th>Rows</th><th>Variables</th>${anyKind ? "<th>Each row is</th>" : ""}<th>In the archive</th></tr></thead><tbody>
+      <section><h2>Files</h2><div class="table-wrap"><table><thead><tr><th>Path</th><th>Kind</th><th>Size</th><th>Rows</th><th>Variables</th>${anyKind ? "<th>Each row is</th>" : ""}<th>Get the file</th><th>In the archive</th></tr></thead><tbody>
         ${files.map((f) => `<tr><td class="path">${esc(f.p)}</td><td>${esc(f.k || "")}</td><td class="n">${fmtSize(f.s)}</td>
-          <td class="n">${f.n != null ? fmtInt(f.n) : ""}</td><td class="n">${f.v ? fmtInt(f.v) : ""}</td>${anyKind ? `<td>${rowOf(f)}</td>` : ""}
+          <td class="n">${f.n != null ? fmtInt(f.n) : ""}</td><td class="n">${f.v ? fmtInt(f.v) : ""}</td>${anyKind ? `<td>${rowOf(f)}</td>` : ""}<td>${getFile(f, d.url)}</td>
           <td>${f.st === true ? '<span class="chip">stored</span>' : f.st === false ? `<span class="chip warn">not stored</span> <span class="muted">${esc(f.r || "")}</span>` : ""}</td></tr>`).join("")}
       </tbody></table></div></section>
       ${codeSection(d.code)}

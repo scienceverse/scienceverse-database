@@ -32,6 +32,11 @@ def clean(s):
     return re.sub(r"\s+", " ", s or "").strip() or None
 
 
+# what the crate needs of repo_check's list of files
+FILE_FIELDS = ("repo_url", "file_name", "file_path", "file_url", "provider",
+               "archive_url", "archive_member")
+
+
 def paper_of(d):
     pre = d.get("preprint") or {}
     info = d.get("paper_info") or {}
@@ -64,6 +69,10 @@ def paper_of(d):
     wanted = {b.get("text_id") for b in bib}
     ref_text = {str(t["text_id"]): t.get("text") for t in paper.get("text") or []
                 if isinstance(t, dict) and t.get("text_id") in wanted}
+    # the files of the repositories the preprint links, as repo_check listed
+    # them: where each file and its repository are, for the crate
+    listed = ((d.get("modules") or {}).get("repo_check") or {}).get("table") or []
+    files = [{k: r.get(k) for k in FILE_FIELDS} for r in listed if isinstance(r, dict)]
     return {
         "title": clean(pre.get("title")) or clean(info.get("title")),
         "doi": doi or None,
@@ -73,6 +82,7 @@ def paper_of(d):
         "bib": bib,
         "bib_match": [m for m in paper.get("bib_match") or [] if isinstance(m, dict)],
         "ref_text": ref_text,
+        "files": files,
     }
 
 

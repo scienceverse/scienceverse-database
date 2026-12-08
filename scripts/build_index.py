@@ -265,7 +265,11 @@ def read_crate(path, local_file, code_file=None):
             "f": e.get("encodingFormat"),
             "k": e.get("metacheck:dataType"),
             "h": e.get("sha256"),
+            # where the file can be got: its own address, its repository's
+            # and, for a file from a downloaded archive, the archive's
             "u": e.get("contentUrl"),
+            "ru": e.get("url"),
+            "au": e.get("metacheck:archiveUrl"),
             "st": e.get("metacheck:stored"),
             "r": e.get("metacheck:notStoredReason"),
             "n": num(e.get("caseQuantity")),
