@@ -361,7 +361,24 @@
       codeDb = worker;
       return worker;
     })();
+    // (a failed opening is not kept, so the next search tries again)
+    codeDbLoading.catch(() => { codeDbLoading = null; });
     return codeDbLoading;
+  }
+
+  // A query of the code index. The worker fetches the index's pages with
+  // synchronous requests, which a passing network error ends without a retry;
+  // then the query is run again, up to twice, with a new worker.
+  async function codeQuery(sql, args) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const db = await openCodeDb();
+        return await db.db.query(sql, args);
+      } catch (e) {
+        if (attempt >= 2 || !/Failed to load|NetworkError|network/i.test(String(e && e.message || e))) throw e;
+        codeDb = null; codeDbLoading = null;
+      }
+    }
   }
 
   // the search as FTS5 reads it: each word or "phrase" quoted, a word's own
@@ -437,15 +454,12 @@
       return;
     }
     $("count").textContent = "Searching the code …";
-    let db, hits, total;
+    let hits, total;
     try {
-      db = await openCodeDb();
       const langCond = S.codeLang ? " AND rowid IN (SELECT text FROM files WHERE lang = ?)" : "";
       const args = S.codeLang ? [q, S.codeLang] : [q];
-      [hits, total] = await Promise.all([
-        db.db.query(`SELECT rowid AS t FROM code WHERE code MATCH ?${langCond} ORDER BY rank LIMIT ${S.limit}`, args),
-        db.db.query(`SELECT count(*) AS n FROM code WHERE code MATCH ?${langCond}`, args),
-      ]);
+      hits = await codeQuery(`SELECT rowid AS t FROM code WHERE code MATCH ?${langCond} ORDER BY rank LIMIT ${S.limit}`, args);
+      total = await codeQuery(`SELECT count(*) AS n FROM code WHERE code MATCH ?${langCond}`, args);
     } catch (e) {
       if (seq !== codeSeq) return;
       $("count").textContent = "";
@@ -456,7 +470,14 @@
     const n = total[0].n;
     if (!n) { $("count").textContent = "No code matches."; $("results").innerHTML = ""; return; }
     const ids = hits.map((h) => h.t);
-    const files = await db.db.query(`SELECT text, study, sid, path, lang, block, part FROM files WHERE text IN (${ids.map(() => "?").join(",")})`, ids);
+    let files;
+    try {
+      files = await codeQuery(`SELECT text, study, sid, path, lang, block, part FROM files WHERE text IN (${ids.map(() => "?").join(",")})`, ids);
+    } catch (e) {
+      if (seq !== codeSeq) return;
+      $("results").innerHTML = `<div class="empty">The search could not be run (${esc(e.message || e)}).</div>`;
+      return;
+    }
     if (seq !== codeSeq) return;
     const byText = {};
     files.forEach((f) => (byText[f.text] = byText[f.text] || []).push(f));
