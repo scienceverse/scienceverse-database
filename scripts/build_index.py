@@ -48,9 +48,19 @@ SOURCES = {"psyarxiv": "PsyArXiv", "medrxiv": "medRxiv", "socarxiv": "SocArXiv",
            "ecoevorxiv": "EcoEvoRxiv", "metaarxiv": "MetaArXiv", "sportrxiv": "SportRxiv",
            "researchbox": "ResearchBox"}
 # a variable's level of measurement, type and role in vars.json (0: none)
-LEVELS = {"nominal": 1, "ordinal": 2, "interval": 3, "ratio": 4}
+# (app.js has the same lists, in the same order). "continuous" is DDI's name
+# for interval or ratio; "unknown", "empty" and "constant" are metacheck's own
+# (no level can be told; no values; one value). A crate written before
+# metacheck 0.5.2 has only the first four levels and the first four roles.
+LEVELS = {"nominal": 1, "ordinal": 2, "interval": 3, "ratio": 4, "continuous": 5,
+          "unknown": 6, "empty": 7, "constant": 8}
 TYPES = {"numeric": 1, "text": 2, "datetime": 3}
-ROLES = {"measure": 1, "identifier": 2, "condition": 3, "timestamp": 4}
+ROLES = {"measure": 1, "identifier": 2, "condition": 3, "timestamp": 4, "design": 5}
+# the room each takes in vars.json's packed number "a" (app.js PACK): a level
+# below 10, a type below 4, a role below 8, a unit below 5, a shape below 20
+PACK = {"level": 10, "type": 4, "role": 8, "unit": 5, "shape": 20}
+# the longest most frequent value kept in vars_stats.json
+MODE_MAX = 40
 # the kinds of file metacheck tells apart, in the order of crates.json's "kd"
 KINDS = ["data", "code", "documentation", "materials", "output"]
 
@@ -260,6 +270,14 @@ def read_crate(path, local_file, code_file=None):
             "r": e.get("metacheck:notStoredReason"),
             "n": num(e.get("caseQuantity")),
             "v": num(e.get("metacheck:variableCount")),
+            # what a row of the table is (metacheck 0.5.2): the kind of table,
+            # the variable that identifies the unit, its rows per unit and how
+            # that was told; and the columns of a table without column names
+            "tk": e.get("metacheck:tableKind"),
+            "tu": e.get("metacheck:unitVariable"),
+            "tr": num(e.get("metacheck:rowsPerUnit")),
+            "te": e.get("metacheck:unitEvidence"),
+            "cc": num(e.get("metacheck:columnCount")),
             "lang": (ref_ids(e.get("programmingLanguage")) or [None])[0],
         }.items() if v is not None})
 
@@ -270,18 +288,30 @@ def read_crate(path, local_file, code_file=None):
         src_file = (ref_ids(e.get("metacheck:sourceFile")) or [None])[0]
         stats = e.get("summaryStatistic") if isinstance(e.get("summaryStatistic"), dict) else {}
         codes = e.get("codeList") if isinstance(e.get("codeList"), list) else []
+        # how often each value occurs (at most 20 distinct values), most
+        # frequent first
+        freq = e.get("categoryStatistic") if isinstance(e.get("categoryStatistic"), dict) else {}
+        freq = sorted(([str(k), num(n)] for k, n in freq.items() if num(n) is not None), key=lambda x: -x[1])
+        mode = stats.get("mode")
         variables.append({k: v for k, v in {
             "name": e.get("name"),
             "label": e.get("description"),
             "question": e.get("questionText"),
             "level": e.get("classificationLevel"),
+            "evidence": e.get("metacheck:levelEvidence"),
+            "shape": e.get("metacheck:shape"),
             "rep": e.get("metacheck:representation"),
             "role": e.get("metacheck:role"),
             "concept": e.get("concept"),
             "unit": e.get("unitText"),
             "sheet": e.get("metacheck:sheet"),
             "file": file_at.get(src_file),
-            "stats": {k: num(v) for k, v in stats.items() if num(v) is not None} or None,
+            "stats": {k: num(v) for k, v in stats.items() if k != "mode" and num(v) is not None} or None,
+            # the most frequent value: text, or a number as the crate wrote it
+            "mode": str(mode) if mode is not None and str(mode) != "" else None,
+            "freq": freq or None,
+            "labels_from": e.get("metacheck:labelsFrom"),
+            "score_of": e.get("metacheck:scoreOf"),
             "min": num(e.get("minValue")),
             "max": num(e.get("maxValue")),
             "codes": [[str(c.get("value")), str(c.get("name"))] for c in codes if isinstance(c, dict)] or None,
@@ -382,20 +412,23 @@ def build(crates, out):
     #   c  the study (its place in crates.json)     n  the name
     #   l  the label, q the question (numbers into L)
     #   d  the value codes (into D)                 f  the file's name (into F)
-    #   a  level + 5 * type + 20 * role + 100 * unit + 500 * concept: the
-    #      numbers of LEVELS, TYPES and ROLES (0: none), the unit's place in U
-    #      and the concept's in K, in one number
+    #   a  the level, type, role, unit, shape and concept in one number, each
+    #      taking the room PACK gives it, in that order (the concept last, with
+    #      no limit): the numbers of LEVELS, TYPES and ROLES (0: none), and the
+    #      places of the unit in U, the shape in S and the concept in K
     # vars_stats.json, in the same order: N observed values, m mean, s SD,
-    # lo minimum, hi maximum (null: none). The site loads it after vars.json,
-    # as only the N and mean filters and the summary column need it.
-    # The lists L, K, U, D and F hold each distinct text once, entry 0 being
+    # lo minimum, hi maximum, and for a variable without a mean mo its most
+    # frequent value and mn how often that occurs (null: none). The site loads
+    # it after vars.json, as only the N and mean filters and the summary column
+    # need it.
+    # The lists L, K, U, S, D and F hold each distinct text once, entry 0 being
     # "" (labels, questions and code lists repeat: a survey platform's own
     # columns and a scale's response options are in many studies).
-    tables = ["L", "K", "U", "D", "F"]
+    tables = ["L", "K", "U", "S", "D", "F"]
     rows = []
     cols = {k: [] for k in ["c", "n", "l", "q", "d", "f", "a"]}
     cols.update({t: [""] for t in tables})
-    stats = {k: [] for k in ["N", "m", "s", "lo", "hi"]}
+    stats = {k: [] for k in ["N", "m", "s", "lo", "hi", "mo", "mn"]}
     at = {t: {"": 0} for t in tables}
 
     def code(table, text):
@@ -424,9 +457,14 @@ def build(crates, out):
             st = v.get("stats") or {}
             codes = "; ".join(f"{a} = {b}" for a, b in v.get("codes") or [])
             fi = v.get("file")
-            attrs = (LEVELS.get(v.get("level"), 0) + 5 * TYPES.get(v.get("rep"), 0)
-                     + 20 * ROLES.get(v.get("role"), 0) + 100 * code("U", v.get("unit") or "")
-                     + 500 * code("K", v.get("concept") or ""))
+            attrs, room = 0, 1
+            for part, n in [("level", LEVELS.get(v.get("level"), 0)), ("type", TYPES.get(v.get("rep"), 0)),
+                            ("role", ROLES.get(v.get("role"), 0)), ("unit", code("U", v.get("unit") or "")),
+                            ("shape", code("S", v.get("shape") or ""))]:
+                attrs += room * n
+                room *= PACK[part]
+            attrs += room * code("K", v.get("concept") or "")
+            mode = v.get("mode") if st.get("mean") is None else None
             for k, val in [
                     ("c", i), ("n", v.get("name") or ""),
                     ("l", code("L", v.get("label") or "")), ("q", code("L", v.get("question") or "")),
@@ -435,13 +473,19 @@ def build(crates, out):
                     ("a", attrs)]:
                 cols[k].append(val)
             for k, val in [("N", st.get("n")), ("m", sig(st.get("mean"))), ("s", sig(st.get("sd"))),
-                           ("lo", sig(v.get("min"))), ("hi", sig(v.get("max")))]:
+                           ("lo", sig(v.get("min"))), ("hi", sig(v.get("max"))),
+                           ("mo", mode[:MODE_MAX] if mode else None),
+                           ("mn", st.get("mode_n") if mode else None)]:
                 stats[k].append(val)
     code_db = build_code_db.build(with_code, os.path.join(out, "code"))
     with open(os.path.join(out, "crates.json"), "w", encoding="utf-8") as f:
         json.dump(rows, f, ensure_ascii=False, separators=(",", ":"))
-    if len(cols["U"]) > 5:
-        raise RuntimeError(f"{len(cols['U'])} units: vars.json's packed number 'a' holds at most 5")
+    for part, table in [("unit", "U"), ("shape", "S")]:
+        if len(cols[table]) > PACK[part]:
+            raise RuntimeError(f"{len(cols[table])} {part}s: vars.json's packed number 'a' holds at most {PACK[part]}")
+    for part, table in [("level", LEVELS), ("type", TYPES), ("role", ROLES)]:
+        if max(table.values()) >= PACK[part]:
+            raise RuntimeError(f"vars.json's packed number 'a' has no room for every {part}")
     with open(os.path.join(out, "vars.json"), "w", encoding="utf-8") as f:
         json.dump(cols, f, ensure_ascii=False, separators=(",", ":"))
     with open(os.path.join(out, "vars_stats.json"), "w", encoding="utf-8") as f:

@@ -23,7 +23,9 @@
   const terms = (q) => q.toLowerCase().split(/\s+/).filter(Boolean);
   const hit = (text, ts) => ts.every((t) => text.includes(t));
   // a variable's level in vars.json, by number (build_index.py LEVELS)
-  const LEVELS = ["", "nominal", "ordinal", "interval", "ratio"];
+  // "continuous" is interval or ratio; "unknown", "empty" and "constant" are
+  // metacheck's own (no level can be told; no values; one value)
+  const LEVELS = ["", "nominal", "ordinal", "interval", "ratio", "continuous", "unknown", "empty", "constant"];
 
   // the page of a study at its source
   const REPORT_SITES = ["psyarxiv", "medrxiv", "socarxiv", "edarxiv", "ecoevorxiv", "metaarxiv", "sportrxiv"];
@@ -40,16 +42,23 @@
     // studies: the options chosen in each facet (see FACETS), and one file format
     facets: {}, ext: "", pkg: "",
     // variables
-    level: 0, type: 0, role: 0, concept: 0, unit: 0, hasCodes: false, hasLabel: false,
+    level: 0, type: 0, role: 0, concept: 0, unit: 0, shape: 0, hasCodes: false, hasLabel: false,
     minN: null, mLo: null, mHi: null,
   };
   const PAGE = { studies: 50, vars: 100, code: 30 };
   // the kinds of file in crates.json's "kd", and the numbers packed in vars.json's "a"
   const KINDS = ["data", "code", "documentation", "materials", "output"];
   const TYPES = ["", "numeric", "text", "datetime"];
-  const ROLES = ["", "measure", "identifier", "condition", "timestamp"];
-  const unpack = (a) => ({ level: a % 5, type: Math.floor(a / 5) % 4, role: Math.floor(a / 20) % 5,
-    unit: Math.floor(a / 100) % 5, concept: Math.floor(a / 500) });
+  const ROLES = ["", "measure", "identifier", "condition", "timestamp", "design"];
+  // the room each part takes in "a", in this order, the concept last
+  // (build_index.py PACK)
+  const PACK = [["level", 10], ["type", 4], ["role", 8], ["unit", 5], ["shape", 20]];
+  const unpack = (a) => {
+    const o = {};
+    for (const [part, room] of PACK) { o[part] = a % room; a = Math.floor(a / room); }
+    o.concept = a;
+    return o;
+  };
 
   // The studies' facets. Within a facet, a study matches when any chosen
   // option holds for it; across facets, all must. Software and formats are
@@ -240,6 +249,10 @@
       $("concept").innerHTML = '<option value="0">Every concept</option>' + v.K.map((k, i) => [k, i]).slice(1)
         .sort((a, b) => a[0].localeCompare(b[0])).map(([k, i]) => `<option value="${i}">${esc(k.replace(/_/g, " "))}</option>`).join("");
       $("unit").innerHTML = '<option value="0">Every unit</option>' + v.U.slice(1).map((u, i) => `<option value="${i + 1}">${esc(u)}</option>`).join("");
+      // the shape of the values (an index built before metacheck 0.5.2 has none)
+      const shapes = (v.S || [""]).map((k, i) => [k, i]).slice(1).sort((a, b) => a[0].localeCompare(b[0]));
+      $("shape").innerHTML = '<option value="0">Every shape of values</option>' + shapes.map(([k, i]) => `<option value="${i}">${esc(k)}</option>`).join("");
+      $("shape").hidden = !shapes.length;
       // the statistics, for the N and mean filters and the summary column
       loadStats();
       return v;
@@ -292,6 +305,7 @@
       if (S.role && a.role !== S.role) continue;
       if (S.concept && a.concept !== S.concept) continue;
       if (S.unit && a.unit !== S.unit) continue;
+      if (S.shape && a.shape !== S.shape) continue;
       if (S.hasCodes && !V.d[i]) continue;
       if (S.hasLabel && !V.l[i]) continue;
       if (S.src && crates[V.c[i]].src !== S.src) continue;
@@ -330,8 +344,15 @@
   function statSummary(i) {
     const m = stats.m[i], s = stats.s[i], lo = stats.lo[i], hi = stats.hi[i];
     if (m != null) return `M ${fmtNum(m)}${s != null ? ` · SD ${fmtNum(s)}` : ""}`;
+    // without a mean: the most frequent value, and how often it occurs
+    if (stats.mo && stats.mo[i] != null) return modeSummary(stats.mo[i], stats.mn[i]);
     if (lo != null || hi != null) return `${fmtNum(lo)} – ${fmtNum(hi)}`;
     return "";
+  }
+
+  function modeSummary(value, n) {
+    const text = String(value);
+    return `<span class="muted">most frequent</span> ${esc(text.length > 24 ? text.slice(0, 24) + " …" : text)}${n != null ? ` <span class="muted">(${fmtInt(n)})</span>` : ""}`;
   }
 
   // ── code ────────────────────────────────────────────────────────────────────
@@ -525,19 +546,59 @@
   // ── a study's page ──────────────────────────────────────────────────────────
   const unknown = (v) => (v === "unknown" ? '<span class="unknown">unknown</span>' : esc(v));
 
+  // Why a variable has its level of measurement, in a sentence: the crate
+  // gives the evidence in a few words (metacheck:levelEvidence), or "none"
+  // when no level can be told. Evidence this list does not know is shown as
+  // the crate has it.
+  const WHY = {
+    "stored as a date": "The values are dates or times.",
+    "concept": "The name or label shows what was measured (such as age, a reaction time or gender), and that has a known level.",
+    "equals the mean or sum of items": "Each value equals the mean or the sum of a set of item columns in the same table, so it is a score.",
+    "pairs one to one with a text column": "Each number goes with exactly one text in another column of the table, so the numbers are codes for categories.",
+    "neighbouring columns with the same range": "It is one of a row of neighbouring columns of whole numbers that all have the same lowest and highest value, as the items of a rating scale have.",
+    "numbered items with the same range": "It is one of a set of columns with numbered names (such as item_1, item_2) that hold the same range of whole numbers, as the items of a rating scale have.",
+    "ranges of numbers": "The values are ranges of numbers (such as 18-29, 30-39), which have an order.",
+    "ordered answer words": "The values are answer words that have an order (such as from “strongly disagree” to “strongly agree”).",
+    "numbers with decimals or many values": "The values are numbers with decimals, or whole numbers with many different values.",
+    "identifier": "The column identifies a participant, a row or another unit: its values are names, not amounts.",
+    "two values": "The column has only two different values.",
+    "text": "The values are text without an order that could be recognised.",
+    "value labels": "A codebook gives a label to each value.",
+  };
+  const WHY_NOT = {
+    unknown: "The values are a small number of whole numbers. Nothing in the data shows whether they are categories, ranks or amounts.",
+    empty: "The column has no values.",
+    constant: "Every row has the same value.",
+  };
+  function whyLevel(v) {
+    if (v.level === "unknown" && v.shape === "too few values") return "The column has fewer than 30 values, too few to tell the level from.";
+    if (v.level === "unknown" && v.shape !== "few whole numbers") return "Nothing in the data shows the level of measurement.";
+    if (WHY_NOT[v.level]) return WHY_NOT[v.level];
+    if (!v.evidence || v.evidence === "none") return "";
+    return WHY[v.evidence] || v.evidence;
+  }
+
   function varDetail(v, files, cols) {
     const kv = (k, val) => (val == null || val === "" ? "" : `<dt>${k}</dt><dd>${val}</dd>`);
     const f = v.file != null ? files[v.file] : null;
     const about = [kv("Label", esc(v.label)), kv("Question", esc(v.question)), kv("Concept", esc(v.concept)),
-      kv("Unit", esc(v.unit)), kv("Level", esc(v.level)), kv("Stored as", esc(v.rep)), kv("Role", esc(v.role)),
+      kv("Unit", esc(v.unit)), kv("Level", esc(v.level)),
+      kv("Why this level", esc(whyLevel(v))),
+      kv("The values are", esc(v.shape)), kv("Stored as", esc(v.rep)), kv("Role", esc(v.role)),
+      kv("Its labels are in column", esc(v.labels_from)), kv("It is the mean or sum of", esc([].concat(v.score_of || []).join(", "))),
       kv("Sheet", esc(v.sheet)), kv("File", f ? `<span class="mono">${esc(f.p)}</span>` : ""),
       kv("Label from", esc(v.label_from)), kv("Quality", esc(v.quality))].join("");
     const s = Object.assign({}, v.stats || {});
     if (v.min != null) s.min = v.min;
     if (v.max != null) s.max = v.max;
-    const order = ["n", "n_missing", "mean", "sd", "se", "median", "min", "max", "p25", "p75", "iqr", "skewness", "kurtosis"];
+    const order = ["n", "n_missing", "n_unique", "mode", "mode_n", "mean", "sd", "se", "median", "min", "max", "p25", "p75", "iqr", "skewness", "kurtosis"];
+    const named = { n_missing: "missing", n_unique: "distinct values", mode: "most frequent", mode_n: "its count" };
     const keys = Object.keys(s).sort((a, b) => ((order.indexOf(a) + 1) || 99) - ((order.indexOf(b) + 1) || 99));
-    const stats = keys.length ? `<div><h4>Statistics</h4><div class="stats">${keys.map((k) => `<div><b>${esc(k === "n_missing" ? "missing" : k)}</b><span>${fmtNum(s[k])}</span></div>`).join("")}</div></div>` : "";
+    // the most frequent value can be text: it goes before its count
+    if (v.mode != null) keys.splice(keys.includes("mode_n") ? keys.indexOf("mode_n") : keys.length, 0, "mode");
+    const stats = keys.length ? `<div><h4>Statistics</h4><div class="stats">${keys.map((k) => `<div><b>${esc(named[k] || k)}</b><span>${k === "mode" ? esc(v.mode) : fmtNum(s[k])}</span></div>`).join("")}</div></div>` : "";
+    // how often each value occurs (variables with at most 20 distinct values)
+    const freq = v.freq ? `<div><h4>How often each value occurs</h4><div class="codes">${v.freq.map(([a, n]) => `<span class="v">${fmtInt(n)}</span><span>${esc(a)}</span>`).join("")}</div></div>` : "";
     const codes = v.codes ? `<div><h4>Codes</h4><div class="codes">${v.codes.map(([a, b]) => `<span class="v">${esc(a)}</span><span>${esc(b)}</span>`).join("")}</div></div>` : "";
     let miss = "";
     if (v.missing != null) {
@@ -547,16 +608,36 @@
         ? `<div class="codes">${Object.entries(m).map(([a, b]) => `<span class="v">${esc(a)}</span><span>${esc(b)}</span>`).join("")}</div>`
         : `<div class="ex">${esc([].concat(m).join(", "))}</div>`}</div>`;
     }
-    const ex = v.examples ? `<div><h4>Example values</h4><div class="ex">${esc(String(v.examples).split(/\s*\|\s*/).join("  ·  "))}</div></div>` : "";
-    return `<tr class="vd"><td colspan="${cols}"><div class="vgrid"><div><h4>About</h4><dl class="kv">${about || '<dd class="muted">No description</dd>'}</dl></div>${stats}${codes}${miss}${ex}</div></td></tr>`;
+    // (the counted values already show every value)
+    const ex = v.examples && !v.freq ? `<div><h4>Example values</h4><div class="ex">${esc(String(v.examples).split(/\s*\|\s*/).join("  ·  "))}</div></div>` : "";
+    return `<tr class="vd"><td colspan="${cols}"><div class="vgrid"><div><h4>About</h4><dl class="kv">${about || '<dd class="muted">No description</dd>'}</dl></div>${stats}${freq}${codes}${miss}${ex}</div></td></tr>`;
+  }
+
+  // What a row of a data table is: one unit (a participant) per row, several
+  // rows per unit, or not told; with the variable that identifies the unit and
+  // how that was told. A table without column names has no variables listed.
+  function rowOf(f) {
+    if (!f.tk) return "";
+    if (f.tk === "no column names") return `<span class="chip warn">no column names</span> <span class="muted">the file has no row of column names, so its ${f.cc != null ? fmtInt(f.cc) + " " : ""}columns are not listed as variables</span>`;
+    if (f.tk === "unknown") return '<span class="muted">could not be determined</span>';
+    if (f.tk === "few rows") return '<span class="muted">too few rows to tell (fewer than 30)</span>';
+    const unit = f.tu ? `<span class="mono">${esc(f.tu)}</span>` : "";
+    if (f.tk === "one row per unit") return `one participant or other unit${unit ? `, identified by ${unit}` : ""}`;
+    // (two or three identifiers that tell the rows apart together, such as
+    // a participant and an item: "participant + item")
+    if (f.tk === "one row per combination of units") return `one combination of ${unit || "several units"} <span class="muted">(such as one participant's answer to one item)</span>`;
+    if (f.tk === "several rows per unit" && String(f.tu || "").includes(" + ")) return `one of several rows of a combination of ${unit} <span class="muted">(${fmtNum(f.tr)} rows each on average)</span>`;
+    if (f.tk === "several rows per unit") return `one of several rows of a participant or other unit${unit ? `, identified by ${unit}` : ""}${f.tr != null ? ` <span class="muted">(${fmtNum(f.tr)} rows each on average)</span>` : ""}`;
+    return esc(f.tk);
   }
 
   function summaryOf(v) {
     const s = v.stats || {};
     if (s.mean != null) return `M ${fmtNum(s.mean)}${s.sd != null ? ` · SD ${fmtNum(s.sd)}` : ""}`;
+    if (v.quality === "empty" || v.level === "empty") return '<span class="chip warn">empty</span>';
     if (v.codes) return `${v.codes.length} code${v.codes.length > 1 ? "s" : ""}`;
+    if (v.mode != null) return modeSummary(v.mode, s.mode_n);
     if (v.min != null || v.max != null) return `${fmtNum(v.min)} – ${fmtNum(v.max)}`;
-    if (v.quality === "empty") return '<span class="chip warn">empty</span>';
     return '<span class="muted">–</span>';
   }
 
@@ -587,6 +668,8 @@
     const authors = (d.authors || []).map((a) => a.orcid ? `<a href="${esc(a.orcid)}">${esc(a.name)}</a>` : esc(a.name)).join(", ");
     const fact = (k, v) => `<div class="fact"><b>${k}</b><span>${v}</span></div>`;
     const anySheet = vs.some((v) => v.sheet);
+    // what a row of a data table is, where the crate tells (metacheck 0.5.2)
+    const anyKind = files.some((f) => f.tk);
     const cols = 7 + (anySheet ? 1 : 0);
     const st = { q: "", level: "", limit: 200, open: new Set(focusVar ? [focusVar] : []) };
     view.innerHTML = `<article class="crate">
@@ -607,9 +690,9 @@
           <input class="field" id="cv-q" type="search" placeholder="Search this study's variables" aria-label="Search this study's variables">
           <select class="field" id="cv-level" aria-label="Level"><option value="">Every level</option>${[...new Set(vs.map((v) => v.level).filter(Boolean))].sort().map((l) => `<option>${esc(l)}</option>`).join("")}</select>
           <span class="muted" id="cv-count"></span>${nParts > 1 ? '<button class="btn" type="button" id="cv-all">Load all variables</button>' : ""}</div><div class="table-wrap" id="cv-table"></div>` : '<p class="muted">No data table of this study was read.</p>'}</section>
-      <section><h2>Files</h2><div class="table-wrap"><table><thead><tr><th>Path</th><th>Kind</th><th>Size</th><th>Rows</th><th>Variables</th><th>In the archive</th></tr></thead><tbody>
+      <section><h2>Files</h2><div class="table-wrap"><table><thead><tr><th>Path</th><th>Kind</th><th>Size</th><th>Rows</th><th>Variables</th>${anyKind ? "<th>Each row is</th>" : ""}<th>In the archive</th></tr></thead><tbody>
         ${files.map((f) => `<tr><td class="path">${esc(f.p)}</td><td>${esc(f.k || "")}</td><td class="n">${fmtSize(f.s)}</td>
-          <td class="n">${f.n != null ? fmtInt(f.n) : ""}</td><td class="n">${f.v ? fmtInt(f.v) : ""}</td>
+          <td class="n">${f.n != null ? fmtInt(f.n) : ""}</td><td class="n">${f.v ? fmtInt(f.v) : ""}</td>${anyKind ? `<td>${rowOf(f)}</td>` : ""}
           <td>${f.st === true ? '<span class="chip">stored</span>' : f.st === false ? `<span class="chip warn">not stored</span> <span class="muted">${esc(f.r || "")}</span>` : ""}</td></tr>`).join("")}
       </tbody></table></div></section>
       ${codeSection(d.code)}
@@ -734,7 +817,7 @@
     later(() => { S.pkgShown = v; S.pkg = v.trim().toLowerCase(); });
   });
   // variables
-  [["level", "level"], ["type", "type"], ["role", "role"], ["concept", "concept"], ["unit", "unit"]].forEach(([id, key]) =>
+  [["level", "level"], ["type", "type"], ["role", "role"], ["concept", "concept"], ["unit", "unit"], ["shape", "shape"]].forEach(([id, key]) =>
     $(id).addEventListener("change", (e) => now(() => { S[key] = Number(e.target.value) || 0; })));
   $("has-codes").addEventListener("change", (e) => now(() => { S.hasCodes = e.target.checked; }));
   $("has-label").addEventListener("change", (e) => now(() => { S.hasLabel = e.target.checked; }));
