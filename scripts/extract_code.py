@@ -20,14 +20,15 @@ files inside a zip inside the zip when that inner zip is larger than 500 MB.
 Sources:
   researchbox  P:/researchbox_archive/raw/{zenodo,api}/ResearchBox_<id>.zip
                -> P:/Applications/metacheck/rocrates/researchbox/<id>/code.jsonl.gz
-  psyarxiv     <psyarxiv folder>/<id>/files.zip, its folder downloaded/
+  a report site (psyarxiv, medrxiv, socarxiv, ...)
+               metacheck_downloads/<site>/<id>/files.zip on pCloud, its folder downloaded/
                -> next to it, <psyarxiv folder>/<id>/code.jsonl.gz
 
 A study whose code.jsonl.gz is newer than its zip is skipped.
 
 Usage:
     python scripts/extract_code.py researchbox [--only 1009,435]
-    python scripts/extract_code.py psyarxiv [--only 235xv_v1]
+    python scripts/extract_code.py psyarxiv [--only 235xv_v1]   (or medrxiv, socarxiv, ...)
 """
 import argparse
 import glob
@@ -44,7 +45,7 @@ import zipfile
 APP = "P:/Applications/metacheck"
 RB_RAW = "P:/researchbox_archive/raw"
 RB_OUT = f"{APP}/rocrates/researchbox"
-PSY = f"{APP}/metacheck_downloads/psyarxiv"
+DOWNLOADS = f"{APP}/metacheck_downloads"
 MAX_FILE = 1_000_000
 MAX_INNER_ZIP = 500_000_000
 
@@ -174,21 +175,23 @@ def researchbox(only):
         yield i, zips[i], f"{RB_OUT}/{i}/code.jsonl.gz", ""
 
 
-def psyarxiv(only):
-    for i in sorted(os.listdir(PSY)):
-        z = f"{PSY}/{i}/files.zip"
-        if (only and i not in only) or not os.path.exists(z) or not os.path.exists(f"{PSY}/{i}/ro-crate-metadata.json"):
+def preprints(site, only):
+    """The preprints of a Metacheck report site with a files.zip and a crate."""
+    root = f"{DOWNLOADS}/{site}"
+    for i in sorted(os.listdir(root)):
+        z = f"{root}/{i}/files.zip"
+        if (only and i not in only) or not os.path.exists(z) or not os.path.exists(f"{root}/{i}/ro-crate-metadata.json"):
             continue
-        yield i, z, f"{PSY}/{i}/code.jsonl.gz", "downloaded/"
+        yield i, z, f"{root}/{i}/code.jsonl.gz", "downloaded/"
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("source", choices=["researchbox", "psyarxiv"])
+    ap.add_argument("source", help="researchbox, or a report site's folder on pCloud: psyarxiv, medrxiv, ...")
     ap.add_argument("--only", default="")
     a = ap.parse_args()
     only = set(x for x in a.only.split(",") if x)
-    studies = researchbox(only) if a.source == "researchbox" else psyarxiv(only)
+    studies = researchbox(only) if a.source == "researchbox" else preprints(a.source, only)
     done = files = total = 0
     t0 = time.time()
     for i, z, out_file, prefix in studies:

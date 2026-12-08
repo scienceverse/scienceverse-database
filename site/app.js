@@ -26,8 +26,10 @@
   const LEVELS = ["", "nominal", "ordinal", "interval", "ratio"];
 
   // the page of a study at its source
+  const REPORT_SITES = ["psyarxiv", "medrxiv", "socarxiv", "edarxiv", "ecoevorxiv", "metaarxiv", "sportrxiv"];
   function sourceLink(src, key) {
-    if (src === "psyarxiv") return { href: `https://lakens.github.io/psyarxiv_metacheck/${encodeURIComponent(key)}/`, label: "metacheck report" };
+    // a preprint a Metacheck report site checked: its report there
+    if (REPORT_SITES.includes(src)) return { href: `https://lakens.github.io/${src}_metacheck/${encodeURIComponent(key)}/`, label: "Metacheck report" };
     if (src === "researchbox") return { href: `https://researchbox.org/${encodeURIComponent(key)}`, label: "ResearchBox" };
     return null;
   }
@@ -334,7 +336,7 @@
 
   // ── code ────────────────────────────────────────────────────────────────────
   // The code's full-text index is an SQLite database in chunks
-  // (data/code/code.sqlite3.000, ...; scripts/build_code_db.py). sql.js-httpvfs
+  // (data/code/code.sqlite3.000.png, ...; scripts/build_code_db.py). sql.js-httpvfs
   // queries it in a worker and fetches only the pages a query needs.
   let codeDb = null, codeDbLoading = null;
   function loadScript(src) {

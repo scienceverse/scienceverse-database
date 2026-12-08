@@ -28,13 +28,14 @@ Studies are also filtered by what their code does: the methods it uses (mixed mo
 The nightly build then:
 - finds what the code does with `scripts/code_features.py`;
 - writes a full-text index with `scripts/build_code_db.py`. This is an SQLite database in 10 MB chunks, which the page searches with [sql.js-httpvfs](https://github.com/phiresky/sql.js-httpvfs) (Apache-2.0, in `site/vendor/`), fetching only the parts a search needs.
+  - **The chunks are named `code.sqlite3.000.png`, ...,** though they are not images. GitHub Pages gzips the files it serves as `application/octet-stream` (as of December 2026, also for sql.js-httpvfs's own demo), and the browser cannot read a range of a gzipped file. Images it serves as they are. The one change to the vendored `sqlite.worker.js` is that it adds `urlSuffix` from `code.json` to each chunk's address.
   - **The index holds no text.** The texts are kept apart, compressed with zstd per study and its other versions. The page fetches only the blocks of the results it shows, and unpacks them with [fzstd](https://github.com/101arrowz/fzstd) (MIT, in `site/vendor/`).
   - **A text that appears in several places,** such as a script in every version of a preprint, is indexed once.
   - **Size, measured on 16,569 distinct texts (197 MB of code):** with the texts inside it, the index was 257 MB. Without them it is 49 MB, plus 30 MB for the texts compressed per study, because code repeats a lot within a study and its versions. Compressed file by file, the texts were 49 MB.
 
 A study's page (`data/crate/<id>.json.zst`) is compressed with zstd as well. A study with many variables has them in parts of 2,000, loaded when they are needed: one preprint has 112,964 variables, 139 MB as plain JSON.
 
-The site is published on GitHub Pages, which allows 1 GB per site. In December 2026 it held 1,731 studies in about 210 MB.
+The site is published on GitHub Pages, which allows 1 GB per site. On 8 December 2026 it held 2,301 studies (873 from ResearchBox, 865 from PsyArXiv and 563 from medRxiv) in about 366 MB, with 1.36 million variables and 57,570 code files.
 
 ## How it works
 
@@ -42,7 +43,7 @@ The RO-Crates are on pCloud, in the folder `Applications/metacheck`:
 
 | Folder | Crates | Written by |
 |---|---|---|
-| `metacheck_downloads/psyarxiv/<id>/` | one per checked PsyArXiv preprint, next to its `files.zip` | `scripts/make_psyarxiv_crates.R` (and later the psyarxiv_metacheck server) |
+| `metacheck_downloads/<site>/<id>/` | one per preprint a Metacheck report site checked (psyarxiv, medrxiv, ...), next to its `files.zip`, with the preprint's references | `scripts/make_preprint_crates.R` |
 | `rocrates/researchbox/<id>/` | one per ResearchBox box in the compact archive | `repo_cache_archive()` in bes_validation |
 
 Every night, `.github/workflows/site.yml`:
@@ -78,14 +79,19 @@ python scripts/build_index.py --out site/data --local "P:/Applications/metacheck
 python scripts/serve.py 8000   # then open http://localhost:8000 (a server that answers range requests, as the code search needs)
 ```
 
-## Making the PsyArXiv crates
+## Making the crates of a report site's preprints
+
+For a Metacheck report site that keeps the files its checks download on pCloud (its update runs need the secrets `PCLOUD_TOKEN` and `PCLOUD_HOST`), here medRxiv:
 
 ```sh
-# the paper details of every checked preprint (title, DOI, keywords, authors)
-python scripts/psyarxiv_papers.py ../psyarxiv-reproducibility work/psyarxiv_papers.json
+# the paper details of every checked preprint (title, DOI, keywords, authors,
+# references with their Crossref matches), one file per preprint
+python scripts/preprint_papers.py ../medrxiv_metacheck work/papers/medrxiv
 # one crate per preprint, from downloaded/ in its files.zip; with 3 workers:
-Rscript scripts/make_psyarxiv_crates.R <metacheck library> work/psyarxiv_papers.json \
-  "P:/Applications/metacheck/metacheck_downloads/psyarxiv" work/psyarxiv_log_1.csv 1 3
+Rscript scripts/make_preprint_crates.R <metacheck library> work/papers/medrxiv \
+  "P:/Applications/metacheck/metacheck_downloads/medrxiv" work/medrxiv_log_1.csv 1 3
+# and the code of those preprints
+python scripts/extract_code.py medrxiv
 ```
 
 A preprint whose crate this version of metacheck already wrote is skipped.

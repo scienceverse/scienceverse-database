@@ -1,17 +1,23 @@
-"""The paper details of every checked PsyArXiv preprint, for its RO-Crate.
+"""The paper details of every preprint a Metacheck report site checked, for
+its RO-Crate.
 
-Reads data/papers/<id>.json.gz of the psyarxiv-reproducibility repository
-(as committed on its branch origin/main, so the clone's own files are not
-changed) and writes one JSON file, keyed by the preprint's id ("235xv_v1"),
-with its title, DOI, page, keywords and authors (given and family name,
-affiliation, email, ORCID, whether corresponding, CRediT roles).
-make_psyarxiv_crates.R reads it.
+Reads data/papers/<id>.json.gz of a report site's repository (psyarxiv_metacheck,
+medrxiv_metacheck, ...; as committed on its branch origin/main, so the clone's
+own files are not changed) and writes, into the folder <out>, one JSON file
+per preprint, named by its id ("235xv_v1.json", "2025.12.05.25341709v4.json"),
+with its title, DOI, page, keywords,
+authors (given and family name, affiliation, email, ORCID, whether
+corresponding, CRediT roles), and its references: the reference list as read
+from the paper (`bib`), the matches found for it in Crossref (`bib_match`),
+and each reference's text as the paper prints it (`ref_text`, by text_id).
+make_preprint_crates.R reads it.
 
 Usage:
-    python scripts/psyarxiv_papers.py <psyarxiv-reproducibility folder> <out.json>
+    python scripts/preprint_papers.py <report site repository folder> <out folder>
 """
 import gzip
 import json
+import os
 import re
 import subprocess
 import sys
@@ -52,12 +58,21 @@ def paper_of(d):
     doi = pre.get("article_doi") or pre.get("doi") or ""
     doi = re.sub(r"^https?://(dx\.)?doi\.org/", "", doi)
     kw = pinfo.get("keywords") or []
+    # the references: the list as read, its Crossref matches, and the texts
+    paper = d.get("paper") or {}
+    bib = [b for b in paper.get("bib") or [] if isinstance(b, dict)]
+    wanted = {b.get("text_id") for b in bib}
+    ref_text = {str(t["text_id"]): t.get("text") for t in paper.get("text") or []
+                if isinstance(t, dict) and t.get("text_id") in wanted}
     return {
         "title": clean(pre.get("title")) or clean(info.get("title")),
         "doi": doi or None,
         "url": pre.get("url"),
         "keywords": [k for k in kw if isinstance(k, str) and k.strip()],
         "authors": authors,
+        "bib": bib,
+        "bib_match": [m for m in paper.get("bib_match") or [] if isinstance(m, dict)],
+        "ref_text": ref_text,
     }
 
 
@@ -71,9 +86,13 @@ def main(repo, out):
             papers[osf_id] = paper_of(d)
         except Exception as e:  # one unreadable file does not stop the others
             print(f"{osf_id}: {e}", file=sys.stderr)
-    with open(out, "w", encoding="utf-8") as f:
-        json.dump(papers, f, ensure_ascii=False)
-    print(f"{len(papers)} papers written to {out}")
+    # one file per preprint (with its references, a single file of all would
+    # be 170 MB, read whole by every crate-making process)
+    os.makedirs(out, exist_ok=True)
+    for osf_id, p in papers.items():
+        with open(os.path.join(out, f"{osf_id}.json"), "w", encoding="utf-8") as f:
+            json.dump(p, f, ensure_ascii=False)
+    print(f"{len(papers)} papers written to {out}/")
 
 
 if __name__ == "__main__":

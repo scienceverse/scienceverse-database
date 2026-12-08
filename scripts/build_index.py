@@ -44,7 +44,9 @@ CRATE = "ro-crate-metadata.json"
 # the code of a study, beside its crate (scripts/extract_code.py)
 CODE = "code.jsonl.gz"
 UA = "scienceverse-database-index/1.0"
-SOURCES = {"psyarxiv": "PsyArXiv", "medrxiv": "medRxiv", "researchbox": "ResearchBox"}
+SOURCES = {"psyarxiv": "PsyArXiv", "medrxiv": "medRxiv", "socarxiv": "SocArXiv", "edarxiv": "EdArXiv",
+           "ecoevorxiv": "EcoEvoRxiv", "metaarxiv": "MetaArXiv", "sportrxiv": "SportRxiv",
+           "researchbox": "ResearchBox"}
 # a variable's level of measurement, type and role in vars.json (0: none)
 LEVELS = {"nominal": 1, "ordinal": 2, "interval": 3, "ratio": 4}
 TYPES = {"numeric": 1, "text": 2, "datetime": 3}

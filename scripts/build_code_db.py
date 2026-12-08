@@ -2,9 +2,14 @@
 browser.
 
 build(studies, out_dir) writes, in out_dir:
-  code.sqlite3.000, .001, ...   the index, an SQLite database cut into chunks
+  code.sqlite3.000.png, ...     the index, an SQLite database cut into chunks
                                 of CHUNK bytes; sql.js-httpvfs reads only the
-                                pages a search needs
+                                pages a search needs. (The .png is not what they
+                                are: GitHub Pages gzips files it serves as
+                                application/octet-stream, and a range of a gzipped
+                                file cannot be read, while it leaves images as they
+                                are. site/vendor/sql.js-httpvfs reads the suffix
+                                from urlSuffix in code.json.)
   blocks/<n>.zst                the texts, a JSON list per block, zstd-compressed
   code.json                     how the website opens them
 `studies` is a list of (study index in crates.json, study id, path of its
@@ -44,6 +49,8 @@ from extract_code import is_library
 CHUNK = 10 * 1024 * 1024
 PAGE = 1024
 LEVEL = 19
+# the chunks' extension: a type GitHub Pages does not compress (see above)
+SUFFIX = ".png"
 
 
 def build(studies, out_dir):
@@ -51,8 +58,12 @@ def build(studies, out_dir):
     for f in os.listdir(out_dir):
         if f.startswith("code.sqlite3"):
             os.remove(os.path.join(out_dir, f))
-    shutil.rmtree(os.path.join(out_dir, "blocks"), ignore_errors=True)
-    os.makedirs(os.path.join(out_dir, "blocks"))
+    blocks_dir = os.path.join(out_dir, "blocks")
+    shutil.rmtree(blocks_dir, ignore_errors=True)
+    # (on Windows a removed folder can linger, empty, for a moment)
+    os.makedirs(blocks_dir, exist_ok=True)
+    if os.listdir(blocks_dir):
+        raise RuntimeError(f"could not remove the old blocks in {blocks_dir}")
     db_path = os.path.join(out_dir, "code.sqlite3")
     con = sqlite3.connect(db_path)
     con.execute(f"PRAGMA page_size = {PAGE}")
@@ -110,12 +121,12 @@ def build(studies, out_dir):
             chunk = f.read(CHUNK)
             if not chunk:
                 break
-            with open(f"{db_path}.{parts:03d}", "wb") as g:
+            with open(f"{db_path}.{parts:03d}{SUFFIX}", "wb") as g:
                 g.write(chunk)
             parts += 1
     os.remove(db_path)
     config = {"serverMode": "chunked", "requestChunkSize": PAGE * 4, "databaseLengthBytes": size,
-              "serverChunkSize": CHUNK, "urlPrefix": "data/code/code.sqlite3.", "suffixLength": 3,
+              "serverChunkSize": CHUNK, "urlPrefix": "data/code/code.sqlite3.", "suffixLength": 3, "urlSuffix": SUFFIX,
               "blocks": "data/code/blocks/", "files": n, "texts": len(text_at)}
     with open(os.path.join(out_dir, "code.json"), "w", encoding="utf-8") as f:
         json.dump(config, f)
