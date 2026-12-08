@@ -37,6 +37,7 @@
   }
 
   let meta = null, crates = [], vars = null, varsLoading = null, stats = null, statsLoading = null;
+  let works = null, worksLoading = null;
   const S = {
     tab: "studies", q: "", src: "", limit: 50,
     // studies: the options chosen in each facet (see FACETS), and one file format
@@ -45,7 +46,7 @@
     level: 0, type: 0, role: 0, concept: 0, unit: 0, shape: 0, hasCodes: false, hasLabel: false,
     minN: null, mLo: null, mHi: null,
   };
-  const PAGE = { studies: 50, vars: 100, code: 30 };
+  const PAGE = { studies: 50, vars: 100, code: 30, refs: 50 };
   // the kinds of file in crates.json's "kd", and the numbers packed in vars.json's "a"
   const KINDS = ["data", "code", "documentation", "materials", "output"];
   const TYPES = ["", "numeric", "text", "datetime"];
@@ -113,7 +114,11 @@
       .map((m) => ({ key: m, label: m, test: (c) => !!(c.mt && c.mt.includes(m)) })) },
     { id: "code", title: "Code", options: [
       { key: "has", label: "code we could read", test: (c) => !!(c.lg && c.lg.length) },
-      { key: "missing", label: "reads a data file the study does not share", test: (c) => c.rx > 0 }] },
+      { key: "missing", label: "reads a data file the study does not share", test: (c) => c.rx > 0 },
+      { key: "unnamed", label: "loads an R package its references do not name", test: (c) => c.pu > 0 }] },
+    // the works the study's paper cites (crates.json "nr")
+    { id: "refs", title: "References", options: [
+      { key: "has", label: "a reference list", test: (c) => c.nr > 0 }] },
     { id: "lic", title: "Licence", options: [
       { key: "known", label: "known", test: (c) => !!c.lic && c.lic !== "unknown" },
       { key: "unknown", label: "unknown", test: (c) => !c.lic || c.lic === "unknown" }] },
@@ -123,6 +128,7 @@
     studies: "Search titles, authors and keywords",
     vars: "Search variable names, labels, questions, concepts and value codes",
     code: "Search the code: lmer, brm*, \"read csv\" …",
+    refs: "Search the works the studies cite: title, author, journal, year or DOI",
   };
 
   async function getJSON(url) {
@@ -163,13 +169,16 @@
     $("tab-studies").setAttribute("aria-selected", S.tab === "studies");
     $("tab-vars").setAttribute("aria-selected", S.tab === "vars");
     $("tab-code").setAttribute("aria-selected", S.tab === "code");
+    $("tab-refs").setAttribute("aria-selected", S.tab === "refs");
     $("facets").hidden = S.tab !== "studies";
     $("layout").classList.toggle("no-facets", S.tab !== "studies");
     $("f-vars").hidden = S.tab !== "vars";
     $("f-code").hidden = S.tab !== "code";
+    $("f-refs").hidden = S.tab !== "refs";
     $("src").hidden = S.tab === "code";
     $("q").placeholder = PLACEHOLDER[S.tab];
-    if (S.tab === "studies") renderStudies(); else if (S.tab === "vars") renderVars(); else renderCode();
+    if (S.tab === "studies") renderStudies(); else if (S.tab === "vars") renderVars();
+    else if (S.tab === "refs") renderRefs(); else renderCode();
   }
 
   // whether study c matches the search, the source, the file format and every
@@ -229,7 +238,8 @@
           <span>${fmtInt(c.nf)} files</span>${c.ns ? `<span>${fmtInt(c.ns)} not stored</span>` : ""}
           <span>${fmtInt(c.nt)} data tables</span><span>${fmtInt(c.nv)} variables</span>
           ${c.N != null ? `<span>largest table ${fmtInt(c.N)} rows</span>` : ""}
-          ${c.cov != null ? `<span>${c.cov}% labelled</span>` : ""}</div>
+          ${c.cov != null ? `<span>${c.cov}% labelled</span>` : ""}
+          ${c.nr ? `<span>${fmtInt(c.nr)} references</span>` : ""}</div>
         ${kinds ? `<div class="facts-line">${kinds}</div>` : ""}
       </a>`;
     }).join("") + "</div>" + moreButton(list.length);
@@ -539,6 +549,70 @@
     btn.textContent = "Hide the file";
   }
 
+  // ── references ──────────────────────────────────────────────────────────────
+  // A title as Crossref gives it, with its markup shown as formatting
+  // (italics, bold, sub- and superscripts, small capitals); any other text,
+  // tags too, is shown as it is.
+  const TAGS = { i: "i", b: "b", sub: "sub", sup: "sup", italic: "i", bold: "b", em: "em", strong: "strong", sc: "sc", scp: "sc" };
+  // (Crossref writes some characters as HTML does: "&amp;", "&#8211;")
+  const unent = (s) => String(s == null ? "" : s).replace(/&(amp|lt|gt|quot|apos|#\d{1,7}|#x[0-9a-f]{1,6});/gi, (m, e) => {
+    const named = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" }[e.toLowerCase()];
+    if (named) return named;
+    const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+    return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
+  });
+  const fmtText = (s) => esc(unent(s));
+  const fmtTitle = (t) => fmtText(t).replace(/&lt;(\/?)(?:jats:)?(i|b|sub|sup|italic|bold|em|strong|scp?)&gt;/gi, (m, end, tag) => {
+    const k = TAGS[tag.toLowerCase()];
+    if (k === "sc") return end ? "</span>" : '<span class="sc">';
+    return `<${end}${k}>`;
+  });
+  const plainTitle = (t) => unent(String(t || "").replace(/<[^>]{1,80}>/g, "")).replace(/\s+/g, " ").trim();
+  const doiLink = (d) => d ? `<a class="doi" href="https://doi.org/${esc(d)}" rel="noopener">${esc(d)}</a>` : "";
+
+  // the works the studies cite (data/refs.json.zst; build_index.py
+  // write_references), column by column, the most cited first
+  async function loadWorks() {
+    if (works) return works;
+    if (!worksLoading) worksLoading = getZst("data/refs.json.zst").then((w) => {
+      w._s = w.t.map((t, i) => [plainTitle(t), w.a[i], w.j[i], w.y[i], w.d[i]].join(" ").toLowerCase());
+      works = w;
+      return w;
+    });
+    worksLoading.catch(() => { worksLoading = null; });
+    return worksLoading;
+  }
+
+  async function renderRefs() {
+    if (!works) {
+      $("count").textContent = meta.works ? `Loading ${fmtInt(meta.works)} cited works …` : "Loading the cited works …";
+      $("results").innerHTML = "";
+      try { await loadWorks(); } catch (e) { $("results").innerHTML = `<div class="empty">The references could not be loaded (${esc(e.message)}).</div>`; return; }
+      if (S.tab !== "refs") return;
+    }
+    const W = works, ts = terms(S.q);
+    const out = [];
+    let total = 0;
+    for (let i = 0; i < W.t.length; i++) {
+      if (ts.length && !hit(W._s[i], ts)) continue;
+      const by = S.src ? W.c[i].filter((k) => crates[k].src === S.src) : W.c[i];
+      if (!by.length) continue;
+      total++;
+      if (out.length < S.limit) out.push([i, by]);
+    }
+    $("count").textContent = `${fmtInt(total)} of ${fmtInt(W.t.length)} cited works`;
+    if (!total) { $("results").innerHTML = '<div class="empty">No cited work matches.</div>'; return; }
+    $("results").innerHTML = '<div class="list">' + out.map(([i, by]) => {
+      const studies = by.map((k) => `<li><a href="#/s/${esc(crates[k].id)}">${esc(crates[k].t)}</a></li>`);
+      return `<div class="hit work">
+        <div class="ref-t">${W.t[i] ? fmtTitle(W.t[i]) : '<span class="muted">no title</span>'}</div>
+        <div class="ref-m">${[W.a[i] && fmtText(W.a[i]), W.y[i] && esc(W.y[i]), W.j[i] && `<i>${fmtText(W.j[i])}</i>`, doiLink(W.d[i])].filter(Boolean).join(" · ")}</div>
+        ${by.length <= 3 ? `<div class="ref-m">cited by <ul class="inline">${studies.join("")}</ul></div>`
+          : `<details class="ref-by"><summary>cited by ${fmtInt(by.length)} studies</summary><ul>${studies.join("")}</ul></details>`}
+      </div>`;
+    }).join("") + "</div>" + moreButton(total);
+  }
+
   function moreButton(total) {
     return total > S.limit ? `<div class="more"><button class="btn" type="button" data-more>Show ${fmtInt(Math.min(PAGE[S.tab], total - S.limit))} more of ${fmtInt(total)}</button></div>` : "";
   }
@@ -706,9 +780,14 @@
           <td>${f.st === true ? '<span class="chip">stored</span>' : f.st === false ? `<span class="chip warn">not stored</span> <span class="muted">${esc(f.r || "")}</span>` : ""}</td></tr>`).join("")}
       </tbody></table></div></section>
       ${codeSection(d.code)}
+      ${d.nrefs ? `<section id="cv-refs"><h2>References <span class="muted">(${fmtInt(d.nrefs)})</span></h2><p class="muted">Loading …</p></section>` : ""}
       ${studySection(d.study || [])}
     </article>`;
     window.scrollTo(0, 0);
+    if (d.nrefs) showRefs(id).catch((e) => {
+      const box = $("cv-refs");
+      if (box) box.querySelector("p").textContent = `The references could not be loaded (${e.message || e}).`;
+    });
     if (!total) return;
 
     const rows = () => {
@@ -777,7 +856,29 @@
       ${kv("Packages", chips(code.packages || []))}
       ${kv("Data files it reads", (code.reads || []).map((r) => `<span class="mono">${esc(r)}</span>`).join(", "))}
       ${kv("Not in the study", (code.missing || []).length ? `<span class="unknown">${(code.missing).map(esc).join(", ")}</span>` : "")}
-    </dl><p class="muted" style="font-size:13px;margin:6px 0 0">Found with patterns in the code, not by running it: a call in a comment counts too, and a file name built while the code runs is missed.</p></section>`;
+      ${kv("R packages its references do not name", (code.unnamed || []).length ? `<span class="unknown">${code.unnamed.map(esc).join(", ")}</span>` : "")}
+    </dl><p class="muted" style="font-size:13px;margin:6px 0 0">Found with patterns in the code, not by running it: a call in a comment counts too, and a file name built while the code runs is missed.${(code.unnamed || []).length ? " A package counts as named when its name is a word in a reference's title, printed text or address, and a package of the tidyverse when the tidyverse is cited; a package whose name is also an ordinary word (car, here, scales) can count as named by a title that uses the word." : ""}</p></section>`;
+  }
+
+  // the works the study's paper cites (data/crate/<id>.refs.json.zst), each
+  // as Crossref describes it or as read from the paper, with the reference as
+  // the paper prints it, and how many other studies here cite it
+  async function showRefs(id) {
+    const refs = await getZst(`data/crate/${encodeURIComponent(id)}.refs.json.zst`);
+    const box = $("cv-refs");
+    if (!box) return;
+    const nc = refs.filter((r) => r.s === "c").length;
+    const item = (r) => {
+      const where = [r.j && `<i>${fmtText(r.j)}</i>`, r.v && esc(r.v) + (r.i ? `(${esc(r.i)})` : ""), r.pg && esc(r.pg)].filter(Boolean).join(", ");
+      const others = r.n > 1 ? `<a href="#/cites/${encodeURIComponent(r.d || plainTitle(r.t || r.x))}">cited by ${fmtInt(r.n - 1)} other ${r.n > 2 ? "studies" : "study"} here</a>` : "";
+      const link = r.d ? doiLink(r.d) : r.u && /^https?:\/\//.test(r.u) ? `<a href="${esc(r.u)}" rel="noopener">${esc(r.u)}</a>` : "";
+      return `<li><div class="ref-t">${r.t ? fmtTitle(r.t) : `<span class="muted">${fmtText(r.x || "no title")}</span>`}</div>
+        <div class="ref-m">${[(r.a || []).length ? fmtText(r.a.slice(0, 6).join("; ") + (r.a.length > 6 ? "; et al." : "")) : "", r.y && esc(r.y), where, link, others].filter(Boolean).join(" · ")}</div>
+        ${r.x && r.t ? `<details class="ref-x"><summary>${r.s === "c" ? "matched in Crossref; as the paper prints it" : "as the paper prints it"}</summary><div>${esc(r.x)}</div></details>` : ""}</li>`;
+    };
+    box.innerHTML = `<h2>References <span class="muted">(${fmtInt(refs.length)})</span></h2>
+      <p class="muted" style="font-size:13px;margin:0 0 8px">${fmtInt(nc)} of them were matched in Crossref and are described as Crossref gives them, the others as read from the paper. A match can be wrong: each shows the reference as the paper prints it.</p>
+      <ol class="refs">${refs.map(item).join("")}</ol>`;
   }
 
   // how the study was run: the fields the authors are asked to fill in
@@ -794,6 +895,9 @@
   function route() {
     const m = /^#\/s\/([^/]+)(?:\/(.+))?$/.exec(location.hash);
     if (m) { showCrate(decodeURIComponent(m[1]), m[2] ? decodeURIComponent(m[2]) : null); return; }
+    // the studies that cite a work: the references, searched for its DOI or title
+    const w = /^#\/cites\/(.+)$/.exec(location.hash);
+    if (w) { S.tab = "refs"; S.q = decodeURIComponent(w[1]); $("q").value = S.q; S.limit = PAGE.refs; }
     $("crate-view").hidden = true;
     $("search-view").hidden = false;
     render();
@@ -837,6 +941,7 @@
   $("tab-studies").addEventListener("click", () => { S.tab = "studies"; S.limit = PAGE.studies; render(); });
   $("tab-vars").addEventListener("click", () => { S.tab = "vars"; S.limit = PAGE.vars; render(); });
   $("tab-code").addEventListener("click", () => { S.tab = "code"; S.limit = PAGE.code; render(); });
+  $("tab-refs").addEventListener("click", () => { S.tab = "refs"; S.limit = PAGE.refs; render(); });
   $("code-lang").addEventListener("change", (e) => now(() => { S.codeLang = e.target.value; }));
   $("results").addEventListener("click", (e) => {
     const b = e.target.closest("[data-text]");

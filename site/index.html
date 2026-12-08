@@ -18,7 +18,7 @@
 </header>
 
 <main>
-  <p class="intro">The Scienceverse Database lets you search the files, variables and code that researchers shared with their studies. Each study is described by an RO-Crate that <a href="https://github.com/scienceverse/metacheck" target="_blank" rel="noopener">Metacheck</a> wrote from the files themselves: every file, every variable with its label, codes and statistics, and what the code does. The studies come from <a href="https://researchbox.org" target="_blank" rel="noopener">ResearchBox</a> and from the repositories linked in the preprints Metacheck checked on <a href="https://lakens.github.io/psyarxiv_metacheck/" target="_blank" rel="noopener">PsyArXiv</a> and <a href="https://lakens.github.io/medrxiv_metacheck/" target="_blank" rel="noopener">medRxiv</a>; for a preprint, its references are listed too. The descriptions are automated: they miss things and get things wrong, so check a study's own files before you rely on them. If you find an error, please <a href="https://github.com/scienceverse/scienceverse-database/issues" target="_blank" rel="noopener">leave an issue on GitHub</a>.</p>
+  <p class="intro">The Scienceverse Database lets you search the files, variables and code that researchers shared with their studies. Each study is described by an RO-Crate that <a href="https://github.com/scienceverse/metacheck" target="_blank" rel="noopener">Metacheck</a> wrote from the files themselves: every file, every variable with its label, codes and statistics, and what the code does. The studies come from <a href="https://researchbox.org" target="_blank" rel="noopener">ResearchBox</a> and from the repositories linked in the preprints Metacheck checked on <a href="https://lakens.github.io/psyarxiv_metacheck/" target="_blank" rel="noopener">PsyArXiv</a> and <a href="https://lakens.github.io/medrxiv_metacheck/" target="_blank" rel="noopener">medRxiv</a>; for a preprint, the works it cites are listed too, and can be searched. The descriptions are automated: they miss things and get things wrong, so check a study's own files before you rely on them. If you find an error, please <a href="https://github.com/scienceverse/scienceverse-database/issues" target="_blank" rel="noopener">leave an issue on GitHub</a>.</p>
 
   <section class="tool" id="search-view">
     <div class="searchbar">
@@ -30,6 +30,7 @@
         <button class="tab" role="tab" id="tab-studies" aria-selected="true" type="button">Studies</button>
         <button class="tab" role="tab" id="tab-vars" aria-selected="false" type="button">Variables</button>
         <button class="tab" role="tab" id="tab-code" aria-selected="false" type="button">Code</button>
+        <button class="tab" role="tab" id="tab-refs" aria-selected="false" type="button">References</button>
       </div>
       <select class="field" id="src" aria-label="Source"><option value="">Every source</option></select>
     </div>
@@ -50,6 +51,10 @@
     <div class="filters" id="f-code" hidden>
       <select class="field" id="code-lang" aria-label="Language"><option value="">Every language</option></select>
       <span class="muted" style="font-size:13px">Words are found whole: <span class="mono">lmer</span>; a prefix with *: <span class="mono">brm*</span>; a phrase in quotes: <span class="mono">"read csv"</span> finds <span class="mono">read.csv</span>.</span>
+    </div>
+
+    <div class="filters" id="f-refs" hidden>
+      <span class="muted" style="font-size:13px">The works the preprints cite, the most cited first, as Crossref describes them or, for a reference Crossref did not match, as read from the paper.</span>
     </div>
 
     <div class="layout" id="layout">

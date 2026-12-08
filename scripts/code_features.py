@@ -4,6 +4,7 @@ features(records) gives, for one study:
   langs     the languages of its code files
   packages  the packages its code loads: R's library(), require(), p_load()
             and pkg::, Python's import and from ... import (top-level names)
+  r_packages  of those, the ones R code loads (without R's base packages)
   methods   the kinds of analysis it runs (see METHODS), told by the functions
             and commands its code calls
   reads     the names of the data files its code reads (read.csv("x.csv"),
@@ -133,6 +134,7 @@ DATA_EXT = re.compile(r"\.(csv|tsv|txt|dat|xlsx?|ods|sav|zsav|por|dta|rds|rdata|
 
 def features(records):
     langs, packages, methods, reads, writes = set(), set(), set(), set(), set()
+    r_packages = set()
     for r in records:
         lang, text = r.get("lang"), r.get("text") or ""
         langs.add(lang)
@@ -140,10 +142,10 @@ def features(records):
         if lang == "Jupyter" and (r.get("kernel") or "").lower().startswith("r"):
             fam = "r"
         if fam == "r":
-            packages.update(R_PKG.findall(text))
+            r_packages.update(R_PKG.findall(text))
             for group in R_PLOAD.findall(text):
-                packages.update(re.findall(r"[A-Za-z][A-Za-z0-9.]*", group))
-            packages.update(R_NS.findall(text))
+                r_packages.update(re.findall(r"[A-Za-z][A-Za-z0-9.]*", group))
+            r_packages.update(R_NS.findall(text))
         elif fam == "py":
             for a, b in PY_IMPORT.findall(text):
                 for name in (a.split(",") if a else [b]):
@@ -161,8 +163,10 @@ def features(records):
         for groups in WRITES.findall(text):
             name = next((g for g in groups if g), "")
             writes.add(name.replace("\\", "/").rsplit("/", 1)[-1].strip().lower())
-    packages = {p for p in packages if p not in R_BASE and len(p) > 1}
+    r_packages = {p for p in r_packages if p not in R_BASE and len(p) > 1}
+    packages = {p for p in packages if p not in R_BASE and len(p) > 1} | r_packages
     # a file the code writes itself is no file it needs from elsewhere
     return {"langs": sorted(l for l in langs if l), "packages": sorted(packages, key=str.lower),
+            "r_packages": sorted(r_packages, key=str.lower),
             "methods": sorted(methods), "reads": sorted(r for r in reads if r.lower() not in writes),
             "writes": sorted(writes)}

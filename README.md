@@ -14,9 +14,18 @@ The site has two kinds of pages:
   - whether its licence is known.
 - a search over **variables**, by name, label, question text, concept and value codes (so "strongly agree" finds every item with that response option). Its filters: level of measurement, type, role, concept, unit, having value codes or a label, a minimum N, and a range for the mean.
 - a search over the **code** of the studies: full text, by word (`lmer`), prefix (`brm*`) or phrase (`"read csv"` finds `read.csv`), by language, with the study, file and a highlighted snippet, and the whole file on request;
-- a page per study, with its files, its variables, what its code does, and how the study was run.
+- a search over the **references**: the works the preprints cite, by title, author, journal, year or DOI, the most cited first, each with the studies that cite it;
+- a page per study, with its files, its variables, what its code does, the works its paper cites, and how the study was run.
 
-Studies are also filtered by what their code does: the methods it uses (mixed models, SEM, meta-analysis, t-tests, ...), a package it loads, and whether it reads a data file the study does not share.
+Studies are also filtered by what their code does: the methods it uses (mixed models, SEM, meta-analysis, t-tests, ...), a package it loads, whether it reads a data file the study does not share, and whether it loads an R package that its references do not name.
+
+## The references
+
+The crate of a preprint holds the works its paper cites (`citation`), as metacheck matched its reference list in Crossref: a matched reference as Crossref describes it, the others as read from the paper, and each also as the paper prints it (`metacheck:referenceText`). A match can be wrong, so the study's page shows the printed reference next to each one. A work with a DOI has the same id in every crate, so the site counts the studies that cite it; a work without one is counted by its title and year.
+
+`scripts/build_index.py` writes the works the studies cite to `data/refs.json.zst` (the References search, loaded when it is opened) and each study's references to `data/crate/<id>.refs.json.zst`. A title is shown with Crossref's formatting (italics, bold, sub- and superscripts, small capitals).
+
+**R packages the references do not name:** the R packages a study's code loads (`library()`, `require()`, `p_load()`, `pkg::`, without R's base packages) whose name is not a word in any reference's title, printed text or address. A package of the tidyverse (ggplot2, dplyr, ...) counts as named when the tidyverse is cited, as `citation("tidyverse")` asks. A package whose name is also an ordinary word (car, here, scales) can count as named by a title that uses the word, so a few are missed.
 
 ## The code
 

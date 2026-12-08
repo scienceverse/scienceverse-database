@@ -7,6 +7,8 @@ a local copy of them), reads it, and writes the files the website reads:
   data/crates.json          one row per crate: title, authors, source, counts
   data/vars.json            every variable, column by column, for the search
   data/crate/<slug>.json    one crate in full: its files, variables and study
+  data/crate/<slug>.refs.json.zst  the works its paper cites
+  data/refs.json.zst        every work the studies cite, with the studies
 
 A crate is any ro-crate-metadata.json metacheck wrote, by repo_file_metadata()
 or FAIR_repo(). Its folder's name is its key ("235xv_v1", "1009") and the
@@ -222,6 +224,67 @@ def sig(x, digits=4):
     return int(v) if v.is_integer() and abs(v) < 1e15 else v
 
 
+# ── a study's references ──────────────────────────────────────────────────────
+
+# R packages that the tidyverse's citation covers: library(tidyverse) loads
+# them, and citation("tidyverse") is the one its authors ask for
+TIDYVERSE = {"ggplot2", "dplyr", "tidyr", "readr", "purrr", "tibble", "stringr", "forcats", "lubridate"}
+TAG = re.compile(r"<[^>]{1,80}>")
+
+
+def plain(text):
+    """A title without its markup (Crossref's <i>, <b>, <sub> ...) and with
+    single spaces, for searching and comparing; the site shows the title as
+    Crossref gives it."""
+    return re.sub(r"\s+", " ", TAG.sub("", text or "")).strip()
+
+
+def references(by_id, paper_id):
+    """The works the study's paper cites (the paper's `citation`, as
+    metacheck's .rocrate_references() wrote them), in the order of its
+    reference list:
+      d   the DOI (lower case), for a work that has one
+      ty  its type (ScholarlyArticle, Book, ...)    t  its title
+      a   its authors                               y  its year
+      j   the journal                               v, i, pg  volume, issue, pages
+      u   its address, for a work without a DOI
+      s   "c": described as Crossref gives it, "p": as read from the paper
+      x   the reference as the paper prints it"""
+    paper = by_id.get(paper_id) or {}
+    out = []
+    for rid in ref_ids(paper.get("citation")):
+        e = by_id.get(rid)
+        if not e:
+            continue
+        doi = rid[len("https://doi.org/"):].lower() if rid.startswith("https://doi.org/") else None
+        journal = by_id.get((ref_ids(e.get("isPartOf")) or [None])[0], {}).get("name")
+        authors = e.get("author") or []
+        authors = [a for a in (authors if isinstance(authors, list) else [authors]) if isinstance(a, str)]
+        src = e.get("metacheck:referenceSource")
+        out.append({k: v for k, v in {
+            "d": doi, "ty": (types(e) or [None])[0], "t": e.get("name"), "a": authors or None,
+            "y": e.get("datePublished"), "j": journal, "v": e.get("metacheck:volume"),
+            "i": e.get("metacheck:issue"), "pg": e.get("pagination"), "u": e.get("url"),
+            "s": "c" if src == "Crossref" else "p" if src else None,
+            "x": e.get("metacheck:referenceText"),
+        }.items() if v not in (None, "")})
+    return out
+
+
+def unnamed_packages(packages, refs):
+    """The R packages of `packages` that no reference names: the package's name
+    as a word in a reference's title, printed text or address (case does not
+    matter). A package of the tidyverse is named when the tidyverse is. A
+    package with a name that is also a word ("car", "here", "scales") counts
+    as named when a title has that word, so a few are missed."""
+    text = " ".join(" ".join([plain(r.get("t")), r.get("x") or "", r.get("u") or ""]) for r in refs).lower()
+
+    def named(p):
+        return re.search(r"(?<![a-z0-9.])" + re.escape(p.lower()) + r"(?![a-z0-9])", text) is not None
+    tidy = named("tidyverse")
+    return [p for p in packages if not named(p) and not (tidy and p in TIDYVERSE)]
+
+
 def read_crate(path, local_file, code_file=None):
     with open(local_file, encoding="utf-8") as f:
         crate = json.load(f)
@@ -352,6 +415,11 @@ def read_crate(path, local_file, code_file=None):
         shared = {x["p"].rsplit("/", 1)[-1].lower() for x in files}
         code["missing"] = [r for r in code["reads"] if r.lower() not in shared]
         code["files"] = len(recs)
+    # the works the paper cites, and the R packages its code loads that none
+    # of them names (for a study with a reference list)
+    refs = references(by_id, doi)
+    if code and refs:
+        code["unnamed"] = unnamed_packages(code.get("r_packages") or [], refs)
     summary = scrub({k: v for k, v in {
         "id": slug, "src": src, "key": key, "t": title,
         "a": [p["name"] for p in people if p.get("name")],
@@ -370,6 +438,9 @@ def read_crate(path, local_file, code_file=None):
         "pk": code["packages"] if code and code["packages"] else None,
         "mt": code["methods"] if code and code["methods"] else None,
         "rx": len(code["missing"]) if code and code["missing"] else None,
+        # the number of references, and of R packages they do not name
+        "nr": len(refs) or None,
+        "pu": len(code["unnamed"]) if code and code.get("unnamed") else None,
         "ver": m.group(1) if m else None,
     }.items() if v is not None})
     detail = scrub({
@@ -378,8 +449,9 @@ def read_crate(path, local_file, code_file=None):
         "licence": lic, "date": root.get("datePublished"), "description": root.get("description"),
         "metacheck": m.group(1) if m else None,
         "files": files, "variables": variables, "study": study, "code": code,
+        "nrefs": len(refs) or None,
     })
-    return summary, detail
+    return summary, detail, refs
 
 
 # ── the index ─────────────────────────────────────────────────────────────────
@@ -408,6 +480,70 @@ def write_detail(out, sid, detail):
     put(f"{sid}.json.zst", first)
     for n, part in enumerate(parts[1:], 1):
         put(f"{sid}.{n}.json.zst", part)
+
+
+def work_key(r):
+    """The key of a cited work across studies: its DOI, else its title and
+    year (lower case, letters and digits only), else the reference as printed."""
+    if r.get("d"):
+        return "d:" + r["d"]
+    norm = lambda s: re.sub(r"[^0-9a-z]+", " ", plain(s).lower()).strip()
+    if r.get("t") and norm(r["t"]):
+        return f"t:{norm(r['t'])}|{r.get('y') or ''}"
+    if r.get("x") and norm(r["x"]):
+        return "x:" + norm(r["x"])
+    return None
+
+
+def write_references(out, with_refs):
+    """data/refs.json.zst, the works the studies cite, column by column, the
+    most cited first:
+      d  the DOI ("" without one)     t  the title (as Crossref or the paper
+      a  the authors (the first three, "et al." after them)     gives it)
+      y  the year     j  the journal     c  the studies that cite it (places
+      in crates.json)
+    and data/crate/<id>.refs.json.zst, a study's references (references()),
+    each with w, the work's place in refs.json, and n, the number of studies
+    that cite it."""
+    works, order = {}, []
+    for i, sid, refs in with_refs:
+        for r in refs:
+            k = work_key(r)
+            if k is None:
+                continue
+            w = works.get(k)
+            if w is None:
+                w = works[k] = {"r": r, "c": []}
+                order.append(k)
+            elif w["r"].get("s") != "c" and r.get("s") == "c":
+                w["r"] = r   # a description from Crossref over one read from the paper
+            if not w["c"] or w["c"][-1] != i:
+                w["c"].append(i)
+    order.sort(key=lambda k: -len(works[k]["c"]))
+    cols = {k: [] for k in ["d", "t", "a", "y", "j", "c"]}
+    for n, k in enumerate(order):
+        w = works[k]
+        w["at"] = n
+        r = w["r"]
+        a = r.get("a") or []
+        cols["d"].append(r.get("d") or "")
+        cols["t"].append(r.get("t") or r.get("x") or "")
+        cols["a"].append("; ".join(a[:3]) + ("; et al." if len(a) > 3 else ""))
+        cols["y"].append(str(r.get("y") or ""))
+        cols["j"].append(r.get("j") or "")
+        cols["c"].append(w["c"])
+    import zstandard
+    z = zstandard.ZstdCompressor(level=19)
+    with open(os.path.join(out, "refs.json.zst"), "wb") as f:
+        f.write(z.compress(json.dumps(cols, ensure_ascii=False, separators=(",", ":")).encode("utf-8")))
+    for i, sid, refs in with_refs:
+        for r in refs:
+            k = work_key(r)
+            if k is not None:
+                r["w"], r["n"] = works[k]["at"], len(works[k]["c"])
+        with open(os.path.join(out, "crate", f"{sid}.refs.json.zst"), "wb") as f:
+            f.write(z.compress(json.dumps(refs, ensure_ascii=False, separators=(",", ":")).encode("utf-8")))
+    return {"references": sum(len(r) for _, _, r in with_refs), "works": len(order)}
 
 
 def build(crates, out):
@@ -442,9 +578,10 @@ def build(crates, out):
         return at[table][text]
     seen = set()
     with_code = []   # (study, id, code.jsonl.gz) for the code's full-text index
+    with_refs = []   # (study, id, its references)
     for path, local_file, code_file in crates:
         try:
-            summary, detail = read_crate(path, local_file, code_file)
+            summary, detail, refs = read_crate(path, local_file, code_file)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             print(f"{path}: skipped ({e})", file=sys.stderr)
             continue
@@ -456,6 +593,8 @@ def build(crates, out):
         rows.append(summary)
         if code_file:
             with_code.append((i, summary["id"], code_file))
+        if refs:
+            with_refs.append((i, summary["id"], refs))
         write_detail(out, summary["id"], detail)
         for v in detail["variables"]:
             st = v.get("stats") or {}
@@ -482,6 +621,7 @@ def build(crates, out):
                            ("mn", st.get("mode_n") if mode else None)]:
                 stats[k].append(val)
     code_db = build_code_db.build(with_code, os.path.join(out, "code"))
+    cited = write_references(out, with_refs)
     with open(os.path.join(out, "crates.json"), "w", encoding="utf-8") as f:
         json.dump(rows, f, ensure_ascii=False, separators=(",", ":"))
     for part, table in [("unit", "U"), ("shape", "S")]:
@@ -500,7 +640,8 @@ def build(crates, out):
     meta = {"built": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
             "crates": len(rows), "files": sum(r["nf"] for r in rows),
             "variables": len(cols["n"]), "sources": by_src,
-            "labels": {s: SOURCES.get(s, s) for s in by_src}, "code_files": code_db["files"]}
+            "labels": {s: SOURCES.get(s, s) for s in by_src}, "code_files": code_db["files"],
+            "references": cited["references"], "works": cited["works"]}
     with open(os.path.join(out, "meta.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False)
     print(f"index: {meta['crates']} crates, {meta['files']} files, {meta['variables']} variables", flush=True)
