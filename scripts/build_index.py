@@ -224,6 +224,47 @@ def sig(x, digits=4):
     return int(v) if v.is_integer() and abs(v) < 1e15 else v
 
 
+# ── the repositories a study's files came from ────────────────────────────────
+
+# a repository by its web address, and by the DOI prefix it gives its records
+REPO_HOSTS = {"github.com": "GitHub", "www.github.com": "GitHub", "raw.githubusercontent.com": "GitHub",
+              "gitlab.com": "GitLab", "osf.io": "OSF", "files.osf.io": "OSF", "zenodo.org": "Zenodo",
+              "figshare.com": "figshare", "datadryad.org": "Dryad", "data.mendeley.com": "Mendeley Data",
+              "dataverse.harvard.edu": "Dataverse", "borealisdata.ca": "Dataverse",
+              "www.psycharchives.org": "PsychArchives", "researchbox.org": "ResearchBox"}
+REPO_DOIS = {"10.17605": "OSF", "10.5281": "Zenodo", "10.6084": "figshare", "10.5061": "Dryad",
+             "10.17632": "Mendeley Data", "10.7910": "Dataverse", "10.5683": "Dataverse"}
+
+
+def repository(where):
+    """The repository of a web address or of a top folder of the files, which
+    metacheck names after the address it downloaded ("github.com_owner_repo",
+    "osf.io_abcde", "doi.org_10.5281_zenodo.123"), or "other". A few folders
+    of PsyArXiv preprints are named after a temporary path before that
+    ("file_localhost_opt_grobid_grobid-home_tmp_osf.io_abcde")."""
+    where = re.sub(r"^file_localhost_.*?_tmp_", "", where)
+    m = re.match(r"(?:https?://)?(?:doi\.org[_/])?(10\.\d{4,9})[_/]", where, re.I)
+    if m:
+        return REPO_DOIS.get(m.group(1), "other")
+    m = re.match(r"(?:https?://)?([a-z0-9.-]+\.[a-z]{2,})(?:[_/:]|$)", where, re.I)
+    return REPO_HOSTS.get(m.group(1).lower(), "other") if m else None
+
+
+def repositories(files, src):
+    """The repositories a study's files were downloaded from."""
+    if src == "researchbox":
+        return ["ResearchBox"]
+    found = set()
+    for f in files:
+        # (the top folder, not a file at the top, whose name can have a dot)
+        top = [f["p"].split("/")[0]] if "/" in f["p"] else []
+        for w in top + [f.get(k) for k in ("u", "ru", "au")]:
+            r = repository(w) if isinstance(w, str) and w else None
+            if r:
+                found.add(r)
+    return sorted(found)
+
+
 # ── a study's references ──────────────────────────────────────────────────────
 
 # R packages that the tidyverse's citation covers: library(tidyverse) loads
@@ -440,6 +481,8 @@ def read_crate(path, local_file, code_file=None):
         "rx": len(code["missing"]) if code and code["missing"] else None,
         # the number of references, and of R packages they do not name
         "nr": len(refs) or None,
+        # the repositories its files were downloaded from
+        "rp": repositories(files, src) or None,
         "pu": len(code["unnamed"]) if code and code.get("unnamed") else None,
         "ver": m.group(1) if m else None,
     }.items() if v is not None})

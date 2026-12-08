@@ -106,6 +106,9 @@ main { max-width: 1180px; margin: 0 auto; padding: 0 16px; }
 .field:focus { outline: 2px solid var(--green); outline-offset: 0; }
 .field.big { display: block; width: 100%; padding: 9px 11px; }
 .controls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; margin-top: 14px; }
+.tabbar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+.btn.clear-all { background: var(--green); border-color: var(--green); color: #fff; font-weight: 600; }
+.btn.clear-all:hover { background: var(--green-dark); border-color: var(--green-dark); }
 .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .tab {
   border: 0; background: none; padding: 6px 14px; cursor: pointer;

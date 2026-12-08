@@ -66,7 +66,11 @@
   // told by the files' extensions (crates.json "x").
   const hasExt = (c, xs) => (c.x || []).some((x) => xs.includes(x));
   const byExtensions = (list) => list.map(([key, label, xs]) => ({ key, label, test: (c) => hasExt(c, xs) }));
+  // the repositories a study's files were downloaded from (crates.json "rp";
+  // build_index.py REPO_HOSTS and REPO_DOIS)
+  const REPOS = ["GitHub", "OSF", "Zenodo", "ResearchBox", "figshare", "GitLab", "Dataverse", "Dryad", "Mendeley Data", "PsychArchives", "other"];
   const FACETS = [
+    { id: "repo", title: "Repository", options: REPOS.map((r) => ({ key: r, label: r === "other" ? "another repository" : r, test: (c) => !!(c.rp && c.rp.includes(r)) })) },
     { id: "kind", title: "Shares", options: KINDS.map((k, i) => ({ key: k, label: k, test: (c) => !!(c.kd && c.kd[i] > 0) })) },
     { id: "docs", title: "Documentation", options: [
       { key: "readme", label: "a README", test: (c) => !!c.rm },
@@ -891,6 +895,23 @@
     }</dl></div>`).join("")}</div></section>`;
   }
 
+  // Clear selection: the search, the source and the filters of every tab, back
+  // to how the page opens (the tab stays)
+  function clearAll() {
+    Object.assign(S, { q: "", src: "", facets: {}, ext: "", pkg: "", pkgShown: "", level: 0, type: 0, role: 0, concept: 0,
+      unit: 0, shape: 0, hasCodes: false, hasLabel: false, minN: null, mLo: null, mHi: null, codeLang: "" });
+    for (const id of ["q", "src", "level", "type", "role", "concept", "unit", "shape", "min-n", "m-lo", "m-hi", "code-lang"]) {
+      const el = $(id);
+      if (el.tagName === "SELECT") el.selectedIndex = 0; else el.value = "";
+    }
+    $("has-codes").checked = false;
+    $("has-label").checked = false;
+    S.limit = PAGE[S.tab];
+    // (a link to the studies that cite a work is a search too)
+    if (location.hash.startsWith("#/cites/")) history.replaceState(null, "", location.pathname + location.search);
+    render();
+  }
+
   // ── routing and events ──────────────────────────────────────────────────────
   function route() {
     const m = /^#\/s\/([^/]+)(?:\/(.+))?$/.exec(location.hash);
@@ -909,6 +930,7 @@
   const now = (fn) => { fn(); S.limit = PAGE[S.tab]; render(); };
   const numberOf = (el) => (el.value.trim() === "" || !isFinite(Number(el.value)) ? null : Number(el.value));
   $("q").addEventListener("input", (e) => later(() => { S.q = e.target.value; }));
+  $("clear-all").addEventListener("click", clearAll);
   $("src").addEventListener("change", (e) => now(() => { S.src = e.target.value; }));
   // studies: the facets are drawn anew after each choice, so their events are
   // handled on the column that holds them
