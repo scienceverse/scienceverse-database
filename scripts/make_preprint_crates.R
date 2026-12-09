@@ -21,6 +21,12 @@
 #     <site's folder on pCloud> <log.csv> [<worker> <workers>]
 # With <worker> and <workers> (say 1 3, 2 3, 3 3), the run does every third
 # preprint, so several runs can share the work.
+#
+# The licences the repositories state are read from the table
+# scripts/repo_licences.R writes (REPO_LICENCES, by default
+# work/repo_licences.csv) and given to repo_file_metadata(licence = ), with
+# metacheck 0.5.2.28 or later; a GitHub repository's LICENSE file metacheck
+# finds itself.
 
 a <- commandArgs(TRUE)
 lib <- a[1]; papers_dir <- a[2]; root <- a[3]; log_path <- a[4]
@@ -30,6 +36,32 @@ workers <- if (length(a) >= 6) as.integer(a[6]) else 1L
 suppressMessages(library(metacheck, lib.loc = lib))
 options(metacheck.llm.use = FALSE)
 version <- as.character(utils::packageVersion("metacheck", lib.loc = lib))
+
+# the licence each repository states (repo_licences.R), by its address
+lic_path <- Sys.getenv("REPO_LICENCES", "work/repo_licences.csv")
+lic_table <- if (file.exists(lic_path)) utils::read.csv(lic_path, colClasses = "character") else NULL
+stated <- if (is.data.frame(lic_table))
+  with(lic_table[lic_table$status == "ok", ], stats::setNames(licence, repo_url)) else character(0)
+takes_licence <- "licence" %in% names(formals(repo_file_metadata))
+if (!takes_licence) message("metacheck ", version, " cannot take the licences (0.5.2.28 or later can)")
+urls_of <- function(p) unique(vapply(p$files %||% list(), function(x) x$repo_url %||% NA_character_, ""))
+licences_of <- function(p) {
+  urls <- urls_of(p)
+  stated[intersect(urls, names(stated))]
+}
+# A preprint with a repository whose licence repo_licences.R has not looked
+# up yet (a platform it asks, not in the table as answered) waits: it is not
+# written now, nor logged, so a run after the lookup writes it with its
+# licence. Without the table nothing waits.
+looked_up <- if (is.data.frame(lic_table))
+  lic_table$repo_url[lic_table$status %in% c("ok", "none", "not asked", "private")] else NULL
+asked_platform <- "zenodo[.]org|osf[.]io|figshare|dataverse|data[.]mendeley[.]com|datadryad[.]org|psycharchives|10[.](5281|17605|6084|7910|5683|17632|5061|23668)/"
+licence_pending <- function(p) {
+  if (is.null(looked_up)) return(FALSE)
+  urls <- urls_of(p)
+  urls <- urls[!is.na(urls) & grepl(asked_platform, tolower(urls))]
+  any(!urls %in% looked_up)
+}
 # a preprint's details: <papers folder>/<id>.json (preprint_papers.py), NULL without one
 paper_details <- function(id) {
   f <- file.path(papers_dir, paste0(id, ".json"))
@@ -78,12 +110,26 @@ file_listing <- function(p) {
     vapply(p$files, function(x) as.character(x[[f]] %||% NA_character_)[1], character(1))), fields))
 }
 
-log_cols <- c("id", "status", "files", "variables", "seconds", "metacheck", "when", "error")
+# pCloud's drive cannot always open a file at once (on 8 December 2026,
+# hundreds of zips gave "Cannot open zip file" within a few minutes, and
+# opened fine later): try again after 30 and 120 seconds
+zip_list_retry <- function(zipf, waits = c(30, 120)) {
+  for (w in c(waits, NA)) {
+    lst <- tryCatch(zip::zip_list(zipf), error = function(e) e)
+    if (!inherits(lst, "error")) return(lst)
+    if (is.na(w) || !grepl("Cannot open zip file", conditionMessage(lst))) stop(lst)
+    Sys.sleep(w)
+  }
+}
+
+log_cols <- c("id","status", "files", "variables", "seconds", "metacheck", "when", "error")
 done <- if (file.exists(log_path)) utils::read.csv(log_path, colClasses = "character") else NULL
 already <- if (is.data.frame(done)) done$id[done$status %in% c("written", "no repository files", "no files.zip") &
                                               done$metacheck == version] else character(0)
 write_log <- function(row) {
-  row <- as.data.frame(lapply(row[log_cols], function(x) if (is.null(x)) NA else x))
+  # (by name: row[log_cols] named a field the row lacks NA, and the header,
+  # written from the first row, then had columns "NA.", "NA..1", ...)
+  row <- as.data.frame(stats::setNames(lapply(log_cols, function(k) row[[k]] %||% NA), log_cols))
   utils::write.table(row, log_path, sep = ",", row.names = FALSE, qmethod = "double",
                      col.names = !file.exists(log_path), append = file.exists(log_path))
 }
@@ -94,6 +140,10 @@ ids <- setdiff(ids, already)
 cat(sprintf("metacheck %s: %d preprints to do (worker %d of %d)\n", version, length(ids), worker, workers))
 
 for (id in ids) {
+  if (licence_pending(paper_details(id))) {
+    cat(sprintf("%s waits: the licence of a repository is not looked up yet\n", id))
+    next
+  }
   t0 <- Sys.time()
   row <- list(id = id, metacheck = version, when = format(Sys.time(), "%Y-%m-%d %H:%M:%S"))
   zipf <- file.path(root, id, "files.zip")
@@ -102,7 +152,7 @@ for (id in ids) {
     if (!file.exists(zipf)) {
       list(status = "no files.zip")
     } else {
-      lst <- zip::zip_list(zipf)
+      lst <- zip_list_retry(zipf)
       members <- lst$filename[startsWith(lst$filename, "downloaded/") & !endsWith(lst$filename, "/")]
       if (!length(members)) {
         list(status = "no repository files")
@@ -115,8 +165,10 @@ for (id in ids) {
         setTimeLimit(elapsed = 3600, transient = TRUE)
         on.exit(setTimeLimit(elapsed = Inf), add = TRUE)
         details <- paper_details(id)
-        path <- repo_file_metadata(repo, out, paper = as_paper(id, details),
-                                   listing = file_listing(details), quiet = TRUE)
+        meta_args <- list(repo, out, paper = as_paper(id, details),
+                          listing = file_listing(details), quiet = TRUE)
+        if (takes_licence) meta_args$licence <- licences_of(details)
+        path <- do.call(repo_file_metadata, meta_args)
         setTimeLimit(elapsed = Inf)
         g <- jsonlite::fromJSON(path, simplifyVector = FALSE)[["@graph"]]
         ty <- vapply(g, function(e) paste(unlist(e[["@type"]]), collapse = "+"), "")

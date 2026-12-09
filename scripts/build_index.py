@@ -351,9 +351,22 @@ def read_crate(path, local_file, code_file=None):
                 "affiliation": p.get("affiliation") if isinstance(p.get("affiliation"), str) else None,
             }.items() if v})
     doi = (ref_ids(root.get("citation")) or [None])[0]
-    lic = root.get("license")
-    if isinstance(lic, dict):
-        lic = lic.get("@id") or lic.get("name")
+    # the licence: a name ("cc-by-4.0"), a LICENSE file of the crate ({"@id":
+    # path}), or, since metacheck 0.5.2.28, a list with the licence of each
+    # repository; shown as one text, "unknown" when none is known
+    def licence_text(v):
+        if isinstance(v, dict):
+            p = v.get("@id") or v.get("name") or ""
+            if not p:
+                return None
+            name = p.rsplit("/", 1)[-1]
+            folder = p.rsplit("/", 1)[0] if "/" in p else ""
+            return f"{name} file" + (f" ({folder})" if folder else "")
+        return v if isinstance(v, str) and v.strip() else None
+    lic_list = root.get("license")
+    lic_list = lic_list if isinstance(lic_list, list) else [lic_list]
+    lic = [t for t in (licence_text(v) for v in lic_list) if t and t != "unknown"]
+    lic = "; ".join(dict.fromkeys(lic)) or "unknown"
     kw = root.get("keywords") or []
     kw = [k for k in (kw if isinstance(kw, list) else [kw]) if isinstance(k, str)]
     m = re.search(r"metacheck ([0-9][0-9.]*[0-9])", root.get("description") or "")
@@ -396,10 +409,16 @@ def read_crate(path, local_file, code_file=None):
         src_file = (ref_ids(e.get("metacheck:sourceFile")) or [None])[0]
         stats = e.get("summaryStatistic") if isinstance(e.get("summaryStatistic"), dict) else {}
         codes = e.get("codeList") if isinstance(e.get("codeList"), list) else []
-        # how often each value occurs (at most 20 distinct values), most
-        # frequent first
+        # how often each value occurs (at most 20 distinct values), in the
+        # order of the crate: since metacheck 0.5.2.28 the order of the scale
+        # where the data show it ("Never" to "Always", numbers, codes), else
+        # the most frequent first (the columns of a battery of items in one
+        # order). A crate of an older metacheck is sorted here, most frequent
+        # first, as before.
         freq = e.get("categoryStatistic") if isinstance(e.get("categoryStatistic"), dict) else {}
-        freq = sorted(([str(k), num(n)] for k, n in freq.items() if num(n) is not None), key=lambda x: -x[1])
+        freq = [[str(k), num(n)] for k, n in freq.items() if num(n) is not None]
+        if not (e.get("metacheck:answerOrder") or e.get("metacheck:answerSet")):
+            freq.sort(key=lambda x: -x[1])
         mode = stats.get("mode")
         variables.append({k: v for k, v in {
             "name": e.get("name"),

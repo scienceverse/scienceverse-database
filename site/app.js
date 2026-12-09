@@ -769,7 +769,7 @@
         ${fact("Files", fmtInt(files.length) + (notStored ? ` <span class="muted">· ${fmtInt(notStored)} not stored</span>` : ""))}
         ${fact("Data tables", fmtInt(files.filter((f) => f.v).length))}
         ${fact("Variables", fmtInt(total))}
-        ${fact("Licence", d.licence ? unknown(typeof d.licence === "string" && d.licence.includes("/") ? base(d.licence) : d.licence) : "–")}
+        ${fact("Licence", d.licence ? unknown(d.licence) : "–")}
         ${d.doi ? fact("Paper", `<a href="${esc(d.doi)}">${esc(d.doi.replace(/^https:\/\/doi.org\//, ""))}</a>`) : ""}
         ${link ? fact("Source", `<a href="${esc(link.href)}">${esc(link.label)}</a>`) : ""}
       </div>
