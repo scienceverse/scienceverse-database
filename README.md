@@ -2,7 +2,7 @@
 
 The Scienceverse Database is a website where you can search through the files, variables, code and references of research data that scientists have shared: <https://www.scienceverse.org/scienceverse-database/>.
 
-Many researchers now share their data and code, which is great. But once the files are in a repository, it is surprisingly difficult to find them again. If you want to know which studies measured a specific variable, which studies used a specific R package, or which studies cite a specific paper and also shared their data, there is no easy way to find out. I built this site to make that possible. Every study in the database is described in an RO-Crate (a `ro-crate-metadata.json` file) that [metacheck](https://www.scienceverse.org/metacheck/) writes, with the function `repo_file_metadata()`, from the files the authors shared. At the moment, the studies come from two sources. The first is [ResearchBox](https://researchbox.org), where we describe every box. The second is the repositories linked in preprints that one of the Metacheck report sites has checked ([PsyArXiv](https://lakens.github.io/psyarxiv_metacheck/) and [medRxiv](https://lakens.github.io/medrxiv_metacheck/)).
+Many researchers now share their data and code, which is great. But once the files are in a repository, it is surprisingly difficult to find them again. If you want to know which studies measured a specific variable, which studies used a specific R package, or which studies cite a specific paper and also shared their data, there is no easy way to find out. I built this site to make that possible. Every study in the database is described in an RO-Crate (a `ro-crate-metadata.json` file) that [metacheck](https://www.scienceverse.org/metacheck/) writes, with the function `repo_file_metadata()`, from the files the authors shared. At the moment, the studies come from two sources. The first is the repositories linked in preprints that one of the Metacheck report sites has checked ([PsyArXiv](https://lakens.github.io/psyarxiv_metacheck/), [medRxiv](https://lakens.github.io/medrxiv_metacheck/), [SocArXiv](https://lakens.github.io/socarxiv_metacheck/), [EdArXiv](https://lakens.github.io/edarxiv_metacheck/), [EcoEvoRxiv](https://lakens.github.io/ecoevorxiv_metacheck/), [MetaArXiv](https://lakens.github.io/metaarxiv_metacheck/) and [SportRxiv](https://lakens.github.io/sportrxiv_metacheck/)). The second is [ResearchBox](https://researchbox.org), where we describe every box.
 
 This README explains what the site does, how the RO-Crates are made, how the site is rebuilt every night, which keys and access you need, and how you can do all of this on your own computer. I wrote it so that someone else can take over the work, or repeat it.
 
@@ -10,7 +10,7 @@ This README explains what the site does, how the RO-Crates are made, how the sit
 
 The site has four tabs. In **Studies** you can search by title, author and keyword, and then filter the results. For example, you can look for studies whose files were downloaded from GitHub or OSF, studies that share both data and code, studies with a README or a codebook, studies that use specific software or file formats (such as `.sav`, `.qsf` or `.psyexp`), or studies whose code fits a mixed model or a meta-analysis. You can also look for studies whose code reads a data file that the authors did not share, or that loads an R package that is not cited in the paper. In **Variables** you can search through the names, labels, question texts and value codes of every variable, so a search for "strongly agree" finds every item with that response option. In **Code** you can search the full text of all shared code, by word (`lmer`), by prefix (`brm*`), or by phrase (`"read csv"` also finds `read.csv`). In **References** you can search the works that the preprints cite, and see which studies in the database cite them.
 
-Above the tabs you can choose the source of the studies (ResearchBox, PsyArXiv or medRxiv). People told me they often forgot that a filter was still on, so there is a green **Clear selection** button that clears the search, the source, and the filters of every tab.
+Above the tabs you can choose the source of the studies (one of the seven preprint servers, or ResearchBox). People told me they often forgot that a filter was still on, so there is a green **Clear selection** button that clears the search, the source, and the filters of every tab.
 
 Every study has its own page (`#/s/<id>`). It lists the files (with where each file can be downloaded), the variables (with their descriptive statistics, value codes, and the reason metacheck gave a variable its level of measurement), what the code does, the works the paper cites, and how the study was run, as far as the RO-Crate tells us.
 
@@ -20,7 +20,7 @@ There are three steps, and each is done by a different program. First, the files
 
 ```
  report sites (psyarxiv_metacheck,         researchbox_archive
- medrxiv_metacheck), GitHub Actions        (its own repository, run by hand)
+ medrxiv_metacheck, ...), GitHub Actions   (its own repository, run by hand)
    │ download the files each preprint        │ a zip per box, a compact archive
    │ links, store files.zip on pCloud        │
    ▼                                         ▼
