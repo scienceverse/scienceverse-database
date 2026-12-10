@@ -52,9 +52,12 @@ licences_of <- function(p) {
 # A preprint with a repository whose licence repo_licences.R has not looked
 # up yet (a platform it asks, not in the table as answered) waits: it is not
 # written now, nor logged, so a run after the lookup writes it with its
-# licence. Without the table nothing waits.
+# licence. Without the table nothing waits. A repository the platform no
+# longer knows ("error": the OSF's 404 for a deleted project, Zenodo's
+# "unfound") counts as looked up, with no licence: asking again does not
+# change that, and its preprint would otherwise wait for ever.
 looked_up <- if (is.data.frame(lic_table))
-  lic_table$repo_url[lic_table$status %in% c("ok", "none", "not asked", "private")] else NULL
+  lic_table$repo_url[lic_table$status %in% c("ok", "none", "not asked", "private", "error")] else NULL
 asked_platform <- "zenodo[.]org|osf[.]io|figshare|dataverse|data[.]mendeley[.]com|datadryad[.]org|psycharchives|10[.](5281|17605|6084|7910|5683|17632|5061|23668)/"
 licence_pending <- function(p) {
   if (is.null(looked_up)) return(FALSE)
