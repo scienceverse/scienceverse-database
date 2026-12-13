@@ -12,8 +12,12 @@ from the paper (`bib`), the matches found for it in Crossref (`bib_match`),
 and each reference's text as the paper prints it (`ref_text`, by text_id).
 make_preprint_crates.R reads it.
 
+With --full-text, each file also holds every text of the paper by its
+text_id (`full_text`), so that make_preprint_crates.R gives metacheck the
+paper's text (to name the scales in the data, for one).
+
 Usage:
-    python scripts/preprint_papers.py <report site repository folder> <out folder>
+    python scripts/preprint_papers.py <report site repository folder> <out folder> [--full-text]
 """
 import gzip
 import json
@@ -37,7 +41,7 @@ FILE_FIELDS = ("repo_url", "file_name", "file_path", "file_url", "provider",
                "archive_url", "archive_member")
 
 
-def paper_of(d):
+def paper_of(d, full_text=False):
     pre = d.get("preprint") or {}
     info = d.get("paper_info") or {}
     pinfo = ((d.get("paper") or {}).get("info") or [{}])
@@ -83,17 +87,20 @@ def paper_of(d):
         "bib_match": [m for m in paper.get("bib_match") or [] if isinstance(m, dict)],
         "ref_text": ref_text,
         "files": files,
+        **({"full_text": {str(t["text_id"]): t.get("text") for t in paper.get("text") or []
+                          if isinstance(t, dict) and t.get("text_id") is not None}}
+           if full_text else {}),
     }
 
 
-def main(repo, out):
+def main(repo, out, full_text=False):
     names = git(repo, "ls-tree", "--name-only", "origin/main", "data/papers/").decode().split()
     papers = {}
     for name in names:
         osf_id = name.rsplit("/", 1)[-1].removesuffix(".json.gz")
         try:
             d = json.loads(gzip.decompress(git(repo, "show", f"origin/main:{name}")))
-            papers[osf_id] = paper_of(d)
+            papers[osf_id] = paper_of(d, full_text)
         except Exception as e:  # one unreadable file does not stop the others
             print(f"{osf_id}: {e}", file=sys.stderr)
     # one file per preprint (with its references, a single file of all would
@@ -106,4 +113,4 @@ def main(repo, out):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:3])
+    main(*sys.argv[1:3], full_text="--full-text" in sys.argv[3:])

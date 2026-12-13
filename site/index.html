@@ -30,6 +30,7 @@
       <div class="tabs" role="tablist">
         <button class="tab" role="tab" id="tab-studies" aria-selected="true" type="button">Studies</button>
         <button class="tab" role="tab" id="tab-vars" aria-selected="false" type="button">Variables</button>
+        <button class="tab" role="tab" id="tab-scales" aria-selected="false" type="button">Scales</button>
         <button class="tab" role="tab" id="tab-code" aria-selected="false" type="button">Code</button>
         <button class="tab" role="tab" id="tab-refs" aria-selected="false" type="button">References</button>
       </div>
@@ -50,6 +51,10 @@
       <label class="check"><input type="checkbox" id="has-label"> Has a label</label>
       <label class="num">N ≥ <input class="field" id="min-n" type="number" min="0" step="1" inputmode="numeric"></label>
       <label class="num">Mean <input class="field" id="m-lo" type="number" step="any" placeholder="from"> to <input class="field" id="m-hi" type="number" step="any" placeholder="to"></label>
+    </div>
+    <div class="filters" id="f-scales" hidden>
+      <select class="field" id="sc-kind" aria-label="Kind of scale"><option value="">Every scale</option><option value="named">Named instruments</option><option value="unnamed">Sets without a name</option></select>
+      <label class="check"><input type="checkbox" id="sc-grim"> A GRIM test can be done</label>
     </div>
     <div class="filters" id="f-code" hidden>
       <select class="field" id="code-lang" aria-label="Language"><option value="">Every language</option></select>

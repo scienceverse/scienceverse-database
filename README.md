@@ -49,6 +49,7 @@ Everything is stored in the pCloud folder `Applications/metacheck`. With pCloud'
 | `metacheck_downloads/<site>/<id>/files.zip` | the files the checks of a report site downloaded for preprint `<id>` (`downloaded/` has one folder per repository, `run/` is where its code was run) | the report site's nightly run |
 | `metacheck_downloads/<site>/<id>/ro-crate-metadata.json` | the RO-Crate of the preprint, with its references | `scripts/make_preprint_crates.R` |
 | `metacheck_downloads/<site>/<id>/code.jsonl.gz` | a copy of its code files, for the code search | `scripts/extract_code.py` |
+| `metacheck_downloads/<site>/<id>/openscales/<code>/<code>.osd` | each scale metacheck found in the data, in the [OpenScales](https://github.com/stmueller/OpenScales) format (OSD 1.1.0); the RO-Crate lists these files and each scale points to its own | `scripts/make_preprint_crates.R` (metacheck 0.5.2.39 and later) |
 | `rocrates/researchbox/<id>/ro-crate-metadata.json` | the RO-Crate of a ResearchBox box | `code/09_remake_crates.R` in researchbox_archive |
 | `rocrates/researchbox/<id>/code.jsonl.gz` | a copy of its code files | `scripts/extract_code.py` |
 
@@ -121,6 +122,8 @@ python scripts/extract_code.py researchbox
 | `data/crate/<id>.refs.json.zst` | the works its paper cites |
 | `data/refs.json.zst` | every work the studies cite, with the studies that cite it |
 | `data/code/` | the full-text index of the code (see below) |
+| `data/scales.json.zst` | every scale metacheck found in the data files, with its study, for the Scales tab |
+| `data/osd/<id>/<code>.osd` | each scale's OpenScales file, as the RO-Crate's `openscales/<code>/<code>.osd`, without spacing; a study's page links to it |
 
 The `.zst` files are JSON compressed with zstd, which the page unpacks with [fzstd](https://github.com/101arrowz/fzstd) (MIT license, in `site/vendor/`). The variables of a study are split into parts because some studies are very large. One preprint has 112,964 variables, which is 139 MB as plain JSON.
 
@@ -154,7 +157,7 @@ GitHub Pages allows 1 GB per site. The build of 8 December 2026 held 2,300 studi
 
 ## The nightly build on GitHub
 
-The workflow `.github/workflows/site.yml` runs on GitHub Actions every night at 03:41 UTC, after every push to `main`, and whenever you start it by hand (in the Actions tab, "Build and publish the site", "Run workflow", or with `gh workflow run site.yml -R scienceverse/scienceverse-database`). It first restores the RO-Crates it downloaded before from the Actions cache (`.crate_cache`, by their pCloud hash). It then lists every `ro-crate-metadata.json` and `code.jsonl.gz` under `/metacheck_downloads` and `/rocrates` through pCloud's API (`listfolder`), and only downloads the files that are new or changed (`getfilelink`). It copies `site/` to `_site/`, builds the index into `_site/data` with `build_index.py`, and publishes `_site` on GitHub Pages. The publishing step of GitHub fails every now and then for reasons on GitHub's side, so it is tried up to three times.
+The workflow `.github/workflows/site.yml` runs on GitHub Actions every night at 03:41 UTC, after every push to `main`, and whenever you start it by hand (in the Actions tab, "Build and publish the site", "Run workflow", or with `gh workflow run site.yml -R scienceverse/scienceverse-database`). It first restores the RO-Crates it downloaded before from the Actions cache (`.crate_cache`, by their pCloud hash). It then lists every `ro-crate-metadata.json`, `code.jsonl.gz` and scale file (`openscales/*/*.osd`) under `/metacheck_downloads` and `/rocrates` through pCloud's API (`listfolder`), and only downloads the files that are new or changed (`getfilelink`; the scale files, small and many, 8 at a time). It copies `site/` to `_site/`, builds the index into `_site/data` with `build_index.py`, and publishes `_site` on GitHub Pages. The publishing step of GitHub fails every now and then for reasons on GitHub's side, so it is tried up to three times.
 
 A build takes between 5 and 15 minutes. Builds wait for each other (`concurrency: pages`), and when several are waiting, only the most recent one runs, which is fine, because it contains all earlier changes. If an RO-Crate cannot be read, the build continues without it, and the log of the step "Build the index" names it ("not read" or "skipped").
 

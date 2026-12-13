@@ -3,6 +3,7 @@ search (sql.js-httpvfs) reads its database in ranges, which Python's own
 http.server does not answer.
 
     python scripts/serve.py [port]      # then open http://localhost:8000
+    python scripts/serve.py 8001 E:/scienceverse_v2/site   # another copy of the site
 """
 import http.server
 import os
@@ -53,5 +54,5 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
-    os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "site"))
+    os.chdir(sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "site"))
     http.server.ThreadingHTTPServer(("", port), RangeHandler).serve_forever()

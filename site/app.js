@@ -37,7 +37,7 @@
   }
 
   let meta = null, crates = [], vars = null, varsLoading = null, stats = null, statsLoading = null;
-  let works = null, worksLoading = null;
+  let works = null, worksLoading = null, scales = null, scalesLoading = null;
   const S = {
     tab: "studies", q: "", src: "", limit: 50,
     // studies: the options chosen in each facet (see FACETS), and one file format
@@ -45,8 +45,10 @@
     // variables
     level: 0, type: 0, role: 0, concept: 0, unit: 0, shape: 0, hasCodes: false, hasLabel: false,
     minN: null, mLo: null, mHi: null,
+    // scales: named instruments or sets without a name, and only those a GRIM test fits
+    scKind: "", scGrim: false,
   };
-  const PAGE = { studies: 50, vars: 100, code: 30, refs: 50 };
+  const PAGE = { studies: 50, vars: 100, code: 30, refs: 50, scales: 50 };
   // the kinds of file in crates.json's "kd", and the numbers packed in vars.json's "a"
   const KINDS = ["data", "code", "documentation", "materials", "output"];
   const TYPES = ["", "numeric", "text", "datetime"];
@@ -120,6 +122,11 @@
       { key: "has", label: "code we could read", test: (c) => !!(c.lg && c.lg.length) },
       { key: "missing", label: "reads a data file the study does not share", test: (c) => c.rx > 0 },
       { key: "unnamed", label: "loads an R package its references do not name", test: (c) => c.pu > 0 }] },
+    // the scales metacheck found in the data (crates.json "sc", "scn", "fr")
+    { id: "scales", title: "Scales", options: [
+      { key: "has", label: "a scale in the data", test: (c) => c.sc > 0 },
+      { key: "named", label: "a named instrument", test: (c) => c.scn > 0 },
+      { key: "free", label: "rating columns in no scale", test: (c) => c.fr > 0 }] },
     // the works the study's paper cites (crates.json "nr")
     { id: "refs", title: "References", options: [
       { key: "has", label: "a reference list", test: (c) => c.nr > 0 }] },
@@ -133,6 +140,7 @@
     vars: "Search variable names, labels, questions, concepts and value codes",
     code: "Search the code: lmer, brm*, \"read csv\" …",
     refs: "Search the works the studies cite: title, author, journal, year or DOI",
+    scales: "Search scale names, item names and item labels",
   };
 
   async function getJSON(url) {
@@ -174,15 +182,17 @@
     $("tab-vars").setAttribute("aria-selected", S.tab === "vars");
     $("tab-code").setAttribute("aria-selected", S.tab === "code");
     $("tab-refs").setAttribute("aria-selected", S.tab === "refs");
+    $("tab-scales").setAttribute("aria-selected", S.tab === "scales");
     $("facets").hidden = S.tab !== "studies";
     $("layout").classList.toggle("no-facets", S.tab !== "studies");
     $("f-vars").hidden = S.tab !== "vars";
     $("f-code").hidden = S.tab !== "code";
     $("f-refs").hidden = S.tab !== "refs";
+    $("f-scales").hidden = S.tab !== "scales";
     $("src").hidden = S.tab === "code";
     $("q").placeholder = PLACEHOLDER[S.tab];
     if (S.tab === "studies") renderStudies(); else if (S.tab === "vars") renderVars();
-    else if (S.tab === "refs") renderRefs(); else renderCode();
+    else if (S.tab === "refs") renderRefs(); else if (S.tab === "scales") renderScales(); else renderCode();
   }
 
   // whether study c matches the search, the source, the file format and every
@@ -243,7 +253,8 @@
           <span>${fmtInt(c.nt)} data tables</span><span>${fmtInt(c.nv)} variables</span>
           ${c.N != null ? `<span>largest table ${fmtInt(c.N)} rows</span>` : ""}
           ${c.cov != null ? `<span>${c.cov}% labelled</span>` : ""}
-          ${c.nr ? `<span>${fmtInt(c.nr)} references</span>` : ""}</div>
+          ${c.nr ? `<span>${fmtInt(c.nr)} references</span>` : ""}
+          ${c.sc ? `<span>${fmtInt(c.sc)} scale${c.sc > 1 ? "s" : ""}${c.scn ? `, ${fmtInt(c.scn)} named` : ""}</span>` : ""}</div>
         ${kinds ? `<div class="facts-line">${kinds}</div>` : ""}
       </a>`;
     }).join("") + "</div>" + moreButton(list.length);
@@ -617,6 +628,74 @@
     }).join("") + "</div>" + moreButton(total);
   }
 
+  // ── scales ──────────────────────────────────────────────────────────────────
+  // every scale metacheck found in the studies' data files
+  // (data/scales.json.zst; build_index.py add_scales), column by column
+  async function loadScales() {
+    if (scales) return scales;
+    if (!scalesLoading) scalesLoading = getZst("data/scales.json.zst").then((t) => {
+      t._s = t.c.map((c, i) => [t.n[i], t.code[i].replace(/_/g, " "), t.it[i], t.lb[i], t.f[i]].join(" ").toLowerCase());
+      scales = t;
+      return t;
+    });
+    scalesLoading.catch(() => { scalesLoading = null; });
+    return scalesLoading;
+  }
+
+  const range = (lo, hi) => (lo != null && hi != null ? `${fmtNum(lo)} – ${fmtNum(hi)}` : "");
+  const grimChip = (g) => g === "yes" ? '<span class="chip">yes</span>' : g === "no" ? '<span class="chip warn">no</span>' : g ? `<span class="muted">${esc(g)}</span>` : "";
+  const itemList = (it, n) => {
+    const xs = String(it || "").split(" ").filter(Boolean);
+    return `<span class="mono">${esc(xs.slice(0, n).join(", "))}${xs.length > n ? ", …" : ""}</span>`;
+  };
+
+  async function renderScales() {
+    if (!scales) {
+      $("count").textContent = meta.scales ? `Loading ${fmtInt(meta.scales)} scales …` : "Loading the scales …";
+      $("results").innerHTML = "";
+      try { await loadScales(); } catch (e) { $("results").innerHTML = `<div class="empty">The scales could not be loaded (${esc(e.message)}).</div>`; return; }
+      if (S.tab !== "scales") return;
+    }
+    const T = scales, ts = terms(S.q);
+    // a named instrument is one group, by its code; a set without a name is a group of its own
+    const groups = new Map();
+    let total = 0;
+    for (let i = 0; i < T.c.length; i++) {
+      const named = !!T.n[i];
+      if (S.scKind === "named" && !named) continue;
+      if (S.scKind === "unnamed" && named) continue;
+      if (S.scGrim && T.g[i] !== "yes") continue;
+      if (S.src && crates[T.c[i]].src !== S.src) continue;
+      if (ts.length && !hit(T._s[i], ts)) continue;
+      total++;
+      const key = named ? "n:" + (T.code[i] || T.n[i].toLowerCase()) : "u:" + i;
+      if (!groups.has(key)) groups.set(key, { named, name: T.n[i], rows: [], studies: new Set() });
+      const g = groups.get(key);
+      g.rows.push(i);
+      g.studies.add(T.c[i]);
+    }
+    const list = [...groups.values()].sort((a, b) => b.studies.size - a.studies.size || (a.named === b.named ? 0 : a.named ? -1 : 1) || String(a.name).localeCompare(String(b.name)));
+    const nInstr = list.filter((g) => g.named).length;
+    $("count").textContent = `${fmtInt(total)} of ${fmtInt(T.c.length)} scales; ${fmtInt(nInstr)} named instrument${nInstr === 1 ? "" : "s"}, ${fmtInt(list.length - nInstr)} set${list.length - nInstr === 1 ? "" : "s"} without a name`;
+    if (!total) { $("results").innerHTML = '<div class="empty">No scale matches.</div>'; return; }
+    const row = (i) => {
+      const c = crates[T.c[i]];
+      return `<tr><td><a href="#/s/${esc(c.id)}">${esc(c.t)}</a></td><td class="path">${esc(T.f[i])}</td>
+        <td class="n">${fmtInt(T.k[i])}</td><td>${itemList(T.it[i], 8)}</td><td class="n">${range(T.lo[i], T.hi[i])}</td>
+        <td class="n">${T.a[i] != null ? fmtNum(T.a[i]) : ""}</td><td>${esc(T.gs[i] === "unknown" ? "" : T.gs[i])}</td><td>${grimChip(T.g[i])}</td></tr>`;
+    };
+    const head = "<thead><tr><th>Study</th><th>File</th><th>Items</th><th>Item names</th><th>Answers</th><th>α</th><th>Scored as</th><th>GRIM</th></tr></thead>";
+    $("results").innerHTML = '<div class="list">' + list.slice(0, S.limit).map((g) => {
+      const first = g.rows[0];
+      const title = g.named ? esc(g.name) : `<span class="muted">No name:</span> ${itemList(T.it[first], 6)}`;
+      const labels = !g.named && T.lb[first] ? `<div class="ref-m">${esc(T.lb[first].length > 300 ? T.lb[first].slice(0, 300) + " …" : T.lb[first])}</div>` : "";
+      const table = `<div class="table-wrap"><table>${head}<tbody>${g.rows.map(row).join("")}</tbody></table></div>`;
+      return `<div class="hit work"><div class="ref-t">${title}</div>
+        <div class="ref-m">${fmtInt(g.studies.size)} stud${g.studies.size === 1 ? "y" : "ies"}${g.rows.length > g.studies.size ? `, ${fmtInt(g.rows.length)} data files` : ""}</div>${labels}
+        ${g.rows.length <= 3 ? table : `<details class="ref-by"><summary>show the ${fmtInt(g.rows.length)} data files</summary>${table}</details>`}</div>`;
+    }).join("") + "</div>" + moreButton(list.length);
+  }
+
   function moreButton(total) {
     return total > S.limit ? `<div class="more"><button class="btn" type="button" data-more>Show ${fmtInt(Math.min(PAGE[S.tab], total - S.limit))} more of ${fmtInt(total)}</button></div>` : "";
   }
@@ -665,7 +744,8 @@
       kv("The values are", esc(v.shape)), kv("Stored as", esc(v.rep)), kv("Role", esc(v.role)),
       kv("Its labels are in column", esc(v.labels_from)), kv("It is the mean or sum of", esc([].concat(v.score_of || []).join(", "))),
       kv("Sheet", esc(v.sheet)), kv("File", f ? `<span class="mono">${esc(f.p)}</span>` : ""),
-      kv("Label from", esc(v.label_from)), kv("Quality", esc(v.quality))].join("");
+      kv("Label from", esc(v.label_from)), kv("Quality", esc(v.quality)),
+      kv("Scale", v.sc != null && v.scaleName ? esc(v.scaleName) : v.fr ? "a rating column in no scale" : "")].join("");
     const s = Object.assign({}, v.stats || {});
     if (v.min != null) s.min = v.min;
     if (v.max != null) s.max = v.max;
@@ -758,8 +838,11 @@
     const anySheet = vs.some((v) => v.sheet);
     // what a row of a data table is, where the crate tells (metacheck 0.5.2)
     const anyKind = files.some((f) => f.tk);
-    const cols = 7 + (anySheet ? 1 : 0);
-    const st = { q: "", level: "", limit: 200, open: new Set(focusVar ? [focusVar] : []) };
+    // the scales found in the data (metacheck 0.5.2.32): each variable's scale
+    const scs = d.scales || [];
+    const anyScale = scs.length > 0 || vs.some((v) => v.fr);
+    const cols = 7 + (anySheet ? 1 : 0) + (anyScale ? 1 : 0);
+    const st = { q: "", level: "", inScale: "", limit: 200, open: new Set(focusVar ? [focusVar] : []) };
     view.innerHTML = `<article class="crate">
       <p><a class="back" href="#">← Back to the search</a></p>
       <div><div class="meta"><span class="chip src">${esc(d.src_label)} ${esc(d.key)}</span>${d.date ? `<span>described ${esc(d.date)}${d.metacheck ? ` by metacheck ${esc(d.metacheck)}` : ""}</span>` : ""}</div>
@@ -777,7 +860,9 @@
       <section><h2>Variables</h2>${vs.length ? `<div class="tools">
           <input class="field" id="cv-q" type="search" placeholder="Search this study's variables" aria-label="Search this study's variables">
           <select class="field" id="cv-level" aria-label="Level"><option value="">Every level</option>${[...new Set(vs.map((v) => v.level).filter(Boolean))].sort().map((l) => `<option>${esc(l)}</option>`).join("")}</select>
+          ${anyScale ? '<select class="field" id="cv-scale" aria-label="Scale"><option value="">Every variable</option><option value="in">In a scale</option><option value="free">Rating columns in no scale</option></select>' : ""}
           <span class="muted" id="cv-count"></span>${nParts > 1 ? '<button class="btn" type="button" id="cv-all">Load all variables</button>' : ""}</div><div class="table-wrap" id="cv-table"></div>` : '<p class="muted">No data table of this study was read.</p>'}</section>
+      ${scalesSection(scs, files, vs)}
       <section><h2>Files</h2><div class="table-wrap"><table><thead><tr><th>Path</th><th>Kind</th><th>Size</th><th>Rows</th><th>Variables</th>${anyKind ? "<th>Each row is</th>" : ""}<th>Get the file</th><th>In the archive</th></tr></thead><tbody>
         ${files.map((f) => `<tr><td class="path">${esc(f.p)}</td><td>${esc(f.k || "")}</td><td class="n">${fmtSize(f.s)}</td>
           <td class="n">${f.n != null ? fmtInt(f.n) : ""}</td><td class="n">${f.v ? fmtInt(f.v) : ""}</td>${anyKind ? `<td>${rowOf(f)}</td>` : ""}<td>${getFile(f, d.url)}</td>
@@ -797,9 +882,10 @@
     const rows = () => {
       const ts = terms(st.q);
       const list = vs.map((v, i) => [v, i]).filter(([v]) => (!st.level || v.level === st.level) &&
+        (!st.inScale || (st.inScale === "in" ? v.sc != null : !!v.fr)) &&
         (!ts.length || hit(((v.name || "") + " " + (v.label || "") + " " + (v.question || "")).toLowerCase(), ts)));
       $("cv-count").textContent = `${fmtInt(list.length)} of ${fmtInt(vs.length)}` + (vs.length < total ? ` loaded (the study has ${fmtInt(total)}; searching covers the loaded ones)` : "");
-      $("cv-table").innerHTML = list.length ? `<table><thead><tr><th>Variable</th>${anySheet ? "<th>Sheet</th>" : ""}<th>Level</th><th>N</th><th>Missing</th><th>Summary</th><th>Label</th><th>File</th></tr></thead><tbody>` +
+      $("cv-table").innerHTML = list.length ? `<table><thead><tr><th>Variable</th>${anySheet ? "<th>Sheet</th>" : ""}<th>Level</th><th>N</th><th>Missing</th><th>Summary</th><th>Label</th>${anyScale ? "<th>Scale</th>" : ""}<th>File</th></tr></thead><tbody>` +
         list.slice(0, st.limit).map(([v, i]) => {
           const s = v.stats || {};
           const open = st.open.has(i) || st.open.has(v.name);
@@ -807,6 +893,7 @@
             ${anySheet ? `<td>${esc(v.sheet || "")}</td>` : ""}<td>${v.level ? `<span class="chip">${esc(v.level)}</span>` : ""}</td>
             <td class="n">${fmtNum(s.n)}</td><td class="n">${s.n_missing ? fmtNum(s.n_missing) : '<span class="muted">0</span>'}</td>
             <td class="n">${summaryOf(v)}</td><td class="lab">${esc(v.label || v.question || "")}</td>
+            ${anyScale ? `<td>${scaleChip(v, scs)}</td>` : ""}
             <td class="path">${v.file != null && files[v.file] ? esc(base(files[v.file].p)) : ""}</td></tr>${open ? varDetail(v, files, cols) : ""}`;
         }).join("") + "</tbody></table>" + (list.length > st.limit ? `<div class="more" style="padding:0 10px"><button class="btn" type="button" id="cv-more">Show more of ${fmtInt(list.length)}</button></div>` : "")
         : '<div class="empty">No variable matches.</div>';
@@ -831,6 +918,7 @@
       rows();
     });
     $("cv-level").addEventListener("change", (e) => { st.level = e.target.value; st.limit = 200; rows(); });
+    if ($("cv-scale")) $("cv-scale").addEventListener("change", (e) => { st.inScale = e.target.value; st.limit = 200; rows(); });
     const toggle = (tr) => {
       const i = Number(tr.dataset.i), name = vs[i].name;
       if (st.open.has(i) || st.open.has(name)) { st.open.delete(i); st.open.delete(name); } else st.open.add(i);
@@ -846,6 +934,57 @@
       const tr = e.target.closest && e.target.closest("tr.var");
       if (tr && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggle(tr); }
     });
+  }
+
+  // a variable's scale, as a chip: the scale's name, else its abbreviation;
+  // a rating column in no scale is marked
+  function scaleChip(v, scs) {
+    if (v.sc != null && scs[v.sc]) {
+      const s = scs[v.sc];
+      v.scaleName = s.name || `no name (${s.abbr || s.items.slice(0, 2).join(", ")})`;
+      return `<span class="chip" title="${esc(v.scaleName)}">${esc(s.name ? (s.abbr || s.name) : "no name")}</span>`;
+    }
+    return v.fr ? '<span class="chip warn">in no scale</span>' : "";
+  }
+
+  // the scales metacheck found in the study's data files: name and where it
+  // came from, items, answers, reliability, reversed items, how the items were
+  // scored (the scripts and stored score columns), and whether a GRIM test fits;
+  // then the rating columns in no scale, by file
+  function scalesSection(scs, files, vs) {
+    const free = vs.filter((v) => v.fr);
+    if (!scs.length && !free.length) return "";
+    const fname = (i) => (i != null && files[i] ? base(files[i].p) : "");
+    const NS = { manuscript: "the paper", matched: "metacheck's list of instruments", dictionary: "metacheck's list of instruments",
+      task_matched: "metacheck's list of tasks", self_generated: "a language model", unnamed_block: "", codebook: "the codebook" };
+    const ev = (e) => e.source === "score column"
+      ? `stored score <span class="mono">${esc(e.column || "")}</span>: ${esc(e.text || "")}`
+      : `<span class="mono">${esc(e.file || "")}${e.line ? ":" + esc(e.line) : ""}</span> ${esc(e.kind || "")}: <span class="mono">${esc(e.text || "")}</span>`;
+    const rowsHtml = scs.map((s) => {
+      const r = s.rel || {}, g = s.grim || {}, resp = s.resp || {};
+      const name = (s.name ? `${esc(s.name)}${NS[s.ns] ? `<div class="muted" style="font-size:12px">named from ${esc(NS[s.ns])}${s.conf ? ` (${esc(s.conf)} confidence)` : ""}</div>` : ""}` : '<span class="muted">no name</span>')
+        // its definition in the OpenScales format (build_index.py copy_osd())
+        + (s.osd ? `<div style="font-size:12px"><a href="${esc(s.osd)}" download>OpenScales file (.osd)</a></div>` : "");
+      const irr = s.irr ? Object.entries(s.irr).map(([k, x]) => `<span class="v">${esc(fmtNum(x))}</span><span class="mono">${esc(k)}</span>`).join("") : "";
+      const more = (s.ev || []).length || irr || s.by ? `<details><summary>details</summary>
+        ${(s.ev || []).length ? `<div><b>Scored as one in</b><ul>${s.ev.map((e) => `<li>${ev(e)}</li>`).join("")}</ul></div>` : ""}
+        ${irr ? `<div><b>Each item's correlation with the rest</b><div class="codes">${irr}</div></div>` : ""}
+        ${s.by ? `<div class="muted">Proposed by: ${esc(s.by)}${s.p != null ? `; probability that it is a scale ${fmtNum(s.p)}` : ""}</div>` : ""}
+        </details>` : "";
+      return `<tr><td>${name}</td><td class="path">${esc(fname(s.file))}</td><td class="n">${fmtInt(s.k)}${s.refk && s.refk !== s.k ? ` <span class="muted">(${fmtInt(s.refk)} published)</span>` : ""}</td>
+        <td><span class="mono">${esc((s.items || []).join(", "))}</span>${more}</td>
+        <td class="n">${range(resp.min, resp.max)}</td>
+        <td class="n">${r.alpha != null ? fmtNum(r.alpha) : ""}${r.omegaTotal != null ? ` <span class="muted">ω ${fmtNum(r.omegaTotal)}</span>` : ""}${r.nComplete != null ? `<div class="muted" style="font-size:12px">N ${fmtInt(r.nComplete)}</div>` : ""}</td>
+        <td>${(s.rev || []).length ? `<span class="mono">${esc(s.rev.join(", "))}</span>` : ""}</td>
+        <td>${esc(g.scoring && g.scoring !== "unknown" ? g.scoring : "")}</td>
+        <td>${grimChip(g.testable)}${g.scoreStep != null ? `<div class="muted" style="font-size:12px">step ${fmtNum(g.scoreStep)}</div>` : ""}</td></tr>`;
+    }).join("");
+    const byFile = {};
+    free.forEach((v) => { const f = fname(v.file); (byFile[f] = byFile[f] || []).push(v.name); });
+    return `<section><h2>Scales <span class="muted">(${fmtInt(scs.length)})</span></h2>
+      ${scs.length ? `<div class="table-wrap"><table><thead><tr><th>Scale</th><th>File</th><th>Items</th><th>Item names</th><th>Answers</th><th>α</th><th>Reversed</th><th>Scored as</th><th>GRIM</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>` : '<p class="muted">No scale was found in the data files.</p>'}
+      ${free.length ? `<h4>Rating columns in no scale <span class="muted">(${fmtInt(free.length)})</span></h4><dl class="kv">${Object.entries(byFile).map(([f, ns]) => `<dt class="path">${esc(f)}</dt><dd><span class="mono">${esc(ns.join(", "))}</span></dd>`).join("")}</dl>` : ""}
+    </section>`;
   }
 
   // what the study's code does, found with patterns in its code files
@@ -899,13 +1038,14 @@
   // to how the page opens (the tab stays)
   function clearAll() {
     Object.assign(S, { q: "", src: "", facets: {}, ext: "", pkg: "", pkgShown: "", level: 0, type: 0, role: 0, concept: 0,
-      unit: 0, shape: 0, hasCodes: false, hasLabel: false, minN: null, mLo: null, mHi: null, codeLang: "" });
-    for (const id of ["q", "src", "level", "type", "role", "concept", "unit", "shape", "min-n", "m-lo", "m-hi", "code-lang"]) {
+      unit: 0, shape: 0, hasCodes: false, hasLabel: false, minN: null, mLo: null, mHi: null, codeLang: "", scKind: "", scGrim: false });
+    for (const id of ["q", "src", "level", "type", "role", "concept", "unit", "shape", "min-n", "m-lo", "m-hi", "code-lang", "sc-kind"]) {
       const el = $(id);
       if (el.tagName === "SELECT") el.selectedIndex = 0; else el.value = "";
     }
     $("has-codes").checked = false;
     $("has-label").checked = false;
+    $("sc-grim").checked = false;
     S.limit = PAGE[S.tab];
     // (a link to the studies that cite a work is a search too)
     if (location.hash.startsWith("#/cites/")) history.replaceState(null, "", location.pathname + location.search);
@@ -964,6 +1104,9 @@
   $("tab-vars").addEventListener("click", () => { S.tab = "vars"; S.limit = PAGE.vars; render(); });
   $("tab-code").addEventListener("click", () => { S.tab = "code"; S.limit = PAGE.code; render(); });
   $("tab-refs").addEventListener("click", () => { S.tab = "refs"; S.limit = PAGE.refs; render(); });
+  $("tab-scales").addEventListener("click", () => { S.tab = "scales"; S.limit = PAGE.scales; render(); });
+  $("sc-kind").addEventListener("change", (e) => now(() => { S.scKind = e.target.value; }));
+  $("sc-grim").addEventListener("change", (e) => now(() => { S.scGrim = e.target.checked; }));
   $("code-lang").addEventListener("change", (e) => now(() => { S.codeLang = e.target.value; }));
   $("results").addEventListener("click", (e) => {
     const b = e.target.closest("[data-text]");

@@ -27,9 +27,17 @@
 # work/repo_licences.csv) and given to repo_file_metadata(licence = ), with
 # metacheck 0.5.2.28 or later; a GitHub repository's LICENSE file metacheck
 # finds itself.
+#
+# CRATE_OUT, when set, is the folder the crates are written to instead
+# (<CRATE_OUT>/<id>/ro-crate-metadata.json), so a trial version can be made
+# without changing the crates the site is built from. When a preprint's
+# details hold the paper's full text (preprint_papers.py --full-text), the
+# paper is given with it, so metacheck can, for one, name the scales in the
+# data from it.
 
 a <- commandArgs(TRUE)
 lib <- a[1]; papers_dir <- a[2]; root <- a[3]; log_path <- a[4]
+out_root <- Sys.getenv("CRATE_OUT", root)
 worker <- if (length(a) >= 6) as.integer(a[5]) else 1L
 workers <- if (length(a) >= 6) as.integer(a[6]) else 1L
 
@@ -93,13 +101,26 @@ as_paper <- function(id, p) {
   # and the references' texts in the paper's text table
   as_table <- function(x) if (length(x))
     jsonlite::fromJSON(jsonlite::toJSON(x, auto_unbox = TRUE, null = "null", na = "null"), simplifyVector = TRUE)
+  # a text table with the columns test_paper() gives (paragraph_id,
+  # section_id, formatted) and the paper's own text_id: metacheck's
+  # text_search() stops without them, and the checks that search the paper's
+  # sentences (codebook_check's scale sentences, for one) then find nothing
+  # (until 2026-12-13 only text_id and text were given)
+  text_table <- function(x) {
+    tx <- vapply(x, function(t) t %||% NA_character_, character(1))
+    tt <- test_paper(unname(tx))$text
+    tt$text_id <- as.integer(names(x))
+    tt
+  }
   if (length(p$bib)) {
     paper$bib <- as_table(p$bib)
     if (length(p$bib_match)) paper$bib_match <- as_table(p$bib_match)
     rt <- p$ref_text
-    if (length(rt)) paper$text <- data.frame(text_id = as.integer(names(rt)),
-                                             text = vapply(rt, function(t) t %||% NA_character_, character(1)))
+    if (length(rt)) paper$text <- text_table(rt)
   }
+  # the full text, which holds the references' texts under the same text_id
+  ft <- p$full_text
+  if (length(ft)) paper$text <- text_table(ft)
   paper
 }
 
@@ -138,8 +159,10 @@ write_log <- function(row) {
 }
 
 ids <- sort(list.dirs(root, full.names = FALSE, recursive = FALSE))
-ids <- ids[(seq_along(ids) - 1L) %% workers == worker - 1L]
+# the preprints done already are left out first, so that a restart shares
+# out what is left evenly
 ids <- setdiff(ids, already)
+ids <- ids[(seq_along(ids) - 1L) %% workers == worker - 1L]
 cat(sprintf("metacheck %s: %d preprints to do (worker %d of %d)\n", version, length(ids), worker, workers))
 
 for (id in ids) {
@@ -171,13 +194,27 @@ for (id in ids) {
         meta_args <- list(repo, out, paper = as_paper(id, details),
                           listing = file_listing(details), quiet = TRUE)
         if (takes_licence) meta_args$licence <- licences_of(details)
+        # (scale detection is off by default from metacheck 0.5.2.38; the crates
+        # of this database describe the scales)
+        if ("scales" %in% names(formals(repo_file_metadata))) meta_args$scales <- TRUE
         path <- do.call(repo_file_metadata, meta_args)
         setTimeLimit(elapsed = Inf)
         g <- jsonlite::fromJSON(path, simplifyVector = FALSE)[["@graph"]]
         ty <- vapply(g, function(e) paste(unlist(e[["@type"]]), collapse = "+"), "")
-        dest <- file.path(root, id, "ro-crate-metadata.json")
+        dest <- file.path(out_root, id, "ro-crate-metadata.json")
+        dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
         if (!file.copy(path, dest, overwrite = TRUE)) stop("could not write ", dest)
-        list(status = "written", files = sum(grepl("File", ty)), variables = sum(ty == "PropertyValue"))
+        # each scale's OpenScales definition (openscales/<code>/<code>.osd, from
+        # metacheck 0.5.2.39), which the crate lists as its files; those of an
+        # earlier run of this preprint go, as the crate no longer lists them
+        osd_dest <- file.path(out_root, id, "openscales")
+        unlink(osd_dest, recursive = TRUE)
+        if (dir.exists(file.path(out, "openscales")) &&
+            !all(file.copy(file.path(out, "openscales"), dirname(dest), recursive = TRUE)))
+          stop("could not write ", osd_dest)
+        id_of <- vapply(g, function(e) as.character(e[["@id"]] %||% ""), "")
+        list(status = "written", files = sum(grepl("File", ty) & !startsWith(id_of, "openscales/")),
+             variables = sum(ty == "PropertyValue"))
       }
     }
   }, error = function(e) list(status = "error", error = gsub("[\r\n]+", " ", conditionMessage(e))))

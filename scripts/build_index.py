@@ -9,6 +9,11 @@ a local copy of them), reads it, and writes the files the website reads:
   data/crate/<slug>.json    one crate in full: its files, variables and study
   data/crate/<slug>.refs.json.zst  the works its paper cites
   data/refs.json.zst        every work the studies cite, with the studies
+  data/scales.json.zst      every scale metacheck found in the data files,
+                            with its study (metacheck 0.5.2.32 and later)
+  data/osd/<slug>/<code>.osd  each scale's definition in the OpenScales
+                            format, as the crate's openscales/<code>/<code>.osd
+                            (metacheck 0.5.2.39 and later), without spacing
 
 A crate is any ro-crate-metadata.json metacheck wrote, by repo_file_metadata()
 or FAIR_repo(). Its folder's name is its key ("235xv_v1", "1009") and the
@@ -28,6 +33,7 @@ Only a crate whose pCloud hash changed is downloaded again (the cache holds
 the others, by hash).
 """
 import argparse
+import concurrent.futures
 import datetime
 import gzip
 import json
@@ -45,6 +51,9 @@ ROOTS = ["/metacheck_downloads", "/rocrates"]
 CRATE = "ro-crate-metadata.json"
 # the code of a study, beside its crate (scripts/extract_code.py)
 CODE = "code.jsonl.gz"
+# the folder beside the crate with each scale's OpenScales definition
+# (openscales/<code>/<code>.osd, metacheck 0.5.2.39 and later)
+OSD_DIR = "openscales"
 UA = "scienceverse-database-index/1.0"
 SOURCES = {"psyarxiv": "PsyArXiv", "medrxiv": "medRxiv", "socarxiv": "SocArXiv", "edarxiv": "EdArXiv",
            "ecoevorxiv": "EcoEvoRxiv", "metaarxiv": "MetaArXiv", "sportrxiv": "SportRxiv",
@@ -88,22 +97,34 @@ def pcloud_call(method, params, tries=4):
 
 
 def pcloud_crates(root):
-    """Every crate under `root` on pCloud: (path, fileid, hash, code), where
-    code is (fileid, hash) of the code.jsonl.gz beside it, or None."""
+    """Every crate under `root` on pCloud: (path, fileid, hash, code, osd), where
+    code is (fileid, hash) of the code.jsonl.gz beside it, or None, and osd
+    lists (path from the crate's folder, fileid, hash) of each .osd file in the
+    openscales folder beside it."""
     try:
         meta = pcloud_call("listfolder", {"path": root, "recursive": 1})["metadata"]
     except RuntimeError as e:
         print(f"{root}: {e}", file=sys.stderr)
         return []
     out = []
+    hash_of = lambda c: str(c.get("hash", c.get("modified", "")))
+
+    def osd_files(item, rel):
+        for c in item.get("contents") or []:
+            if c.get("isfolder"):
+                yield from osd_files(c, f"{rel}/{c['name']}")
+            elif c["name"].endswith(".osd"):
+                yield f"{rel}/{c['name']}", c["fileid"], hash_of(c)
 
     def walk(item, path):
         names = {c["name"]: c for c in item.get("contents") or [] if not c.get("isfolder")}
         if CRATE in names:
             c = names[CRATE]
             code = names.get(CODE)
-            out.append((f"{path}/{CRATE}", c["fileid"], str(c.get("hash", c.get("modified", ""))),
-                        (code["fileid"], str(code.get("hash", code.get("modified", "")))) if code else None))
+            osd = [f for d in item.get("contents") or [] if d.get("isfolder") and d["name"] == OSD_DIR
+                   for f in osd_files(d, OSD_DIR)]
+            out.append((f"{path}/{CRATE}", c["fileid"], hash_of(c),
+                        (code["fileid"], hash_of(code)) if code else None, osd))
         for c in item.get("contents") or []:
             if c.get("isfolder"):
                 walk(c, f"{path}/{c['name']}")
@@ -120,13 +141,17 @@ def pcloud_read(fileid):
 
 def remote_crates(roots, cache):
     """Each crate on pCloud as (path, local copy, local copy of its code.jsonl.gz
-    or None), downloaded into `cache` unless a file of the same pCloud hash is
-    there already."""
+    or None, {path of an .osd file from the crate's folder: local copy}),
+    downloaded into `cache` unless a file of the same pCloud hash is there
+    already. The .osd files, small and many (one per scale), are downloaded
+    first, 8 at a time."""
     os.makedirs(cache, exist_ok=True)
     found = [c for r in roots for c in pcloud_crates(r)]
-    print(f"{len(found)} crates on pCloud, {sum(1 for c in found if c[3])} with their code", flush=True)
+    print(f"{len(found)} crates on pCloud, {sum(1 for c in found if c[3])} with their code, "
+          f"{sum(len(c[4]) for c in found)} scale definitions (.osd)", flush=True)
     name = lambda h, ext: re.sub(r"[^A-Za-z0-9_-]", "_", h) + ext
-    keep = {name(h, ".json") for _, _, h, _ in found} | {name(c[1], ".jsonl.gz") for *_, c in found if c}
+    keep = ({name(c[2], ".json") for c in found} | {name(c[3][1], ".jsonl.gz") for c in found if c[3]}
+            | {name(h, ".osd") for c in found for _, _, h in c[4]})
     # a file pCloud no longer has, or has changed, leaves the cache
     for old in os.listdir(cache):
         if old not in keep:
@@ -144,7 +169,30 @@ def remote_crates(roots, cache):
         fetched += 1
         return cached
 
-    for path, fileid, h, code in found:
+    # the .osd files not in the cache yet, 8 at a time (written whole or not at all)
+    todo = {}
+    for c in found:
+        for rel, fileid, h in c[4]:
+            cached = os.path.join(cache, name(h, ".osd"))
+            if not os.path.exists(cached):
+                todo[cached] = (f"{c[0]}: {rel}", fileid)
+
+    def get_osd(cached, fileid):
+        data = pcloud_read(fileid)
+        json.loads(data)
+        with open(cached + ".part", "wb") as f:
+            f.write(data)
+        os.replace(cached + ".part", cached)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        jobs = {pool.submit(get_osd, cached, fileid): what for cached, (what, fileid) in todo.items()}
+        for job in concurrent.futures.as_completed(jobs):
+            try:
+                job.result()
+                fetched += 1
+            except (RuntimeError, OSError, ValueError) as e:
+                print(f"{jobs[job]} not read ({e})", file=sys.stderr)
+
+    for path, fileid, h, code, osd in found:
         try:
             crate = get(fileid, os.path.join(cache, name(h, ".json")), json.loads)
         except (RuntimeError, OSError, ValueError) as e:
@@ -156,7 +204,8 @@ def remote_crates(roots, cache):
                 code_file = get(code[0], os.path.join(cache, name(code[1], ".jsonl.gz")), gzip.decompress)
             except (RuntimeError, OSError, ValueError, EOFError) as e:
                 print(f"{path}: its code not read ({e})", file=sys.stderr)
-        yield path, crate, code_file
+        osd_files = {rel: os.path.join(cache, name(h2, ".osd")) for rel, _, h2 in osd}
+        yield path, crate, code_file, {r: f for r, f in osd_files.items() if os.path.exists(f)}
     print(f"{fetched} files downloaded, the others from the cache", flush=True)
 
 
@@ -166,7 +215,14 @@ def local_crates(base, roots):
         for d, _, files in os.walk(top):
             if CRATE in files:
                 rel = os.path.relpath(os.path.join(d, CRATE), base).replace(os.sep, "/")
-                yield "/" + rel, os.path.join(d, CRATE), (os.path.join(d, CODE) if CODE in files else None)
+                osd = {}
+                for d2, _, files2 in os.walk(os.path.join(d, OSD_DIR)):
+                    for f in files2:
+                        if f.endswith(".osd"):
+                            p = os.path.join(d2, f)
+                            osd[os.path.relpath(p, d).replace(os.sep, "/")] = p
+                yield ("/" + rel, os.path.join(d, CRATE), (os.path.join(d, CODE) if CODE in files else None),
+                       osd)
 
 
 # ── reading a crate ───────────────────────────────────────────────────────────
@@ -375,6 +431,10 @@ def read_crate(path, local_file, code_file=None):
     for e in graph:
         if "File" not in types(e):
             continue
+        # a scale's OpenScales definition, which metacheck wrote: not a file
+        # of the study (the scale links to it, see copy_osd())
+        if any("OpenScales" in i for i in ref_ids(e.get("conformsTo"))):
+            continue
         file_at[e["@id"]] = len(files)
         files.append({k: v for k, v in {
             "p": decode(e["@id"]),
@@ -400,7 +460,14 @@ def read_crate(path, local_file, code_file=None):
             "te": e.get("metacheck:unitEvidence"),
             "cc": num(e.get("metacheck:columnCount")),
             "lang": (ref_ids(e.get("programmingLanguage")) or [None])[0],
+            # the scales found in the table, and its rating columns in no
+            # scale (metacheck 0.5.2.32)
+            "nsc": len(ref_ids(e.get("metacheck:scales"))) or None,
+            "nfr": len(ref_ids(e.get("metacheck:ratingColumnsNotInScale"))) or None,
         }.items() if v is not None})
+    free_ids = {i for e in graph if "File" in types(e) for i in ref_ids(e.get("metacheck:ratingColumnsNotInScale"))}
+    # the scales: a scale's place in the study's list, by its @id
+    scale_at = {e["@id"]: k for k, e in enumerate(x for x in graph if "metacheck:Scale" in types(x))}
 
     variables = []
     for e in graph:
@@ -420,6 +487,7 @@ def read_crate(path, local_file, code_file=None):
         if not (e.get("metacheck:answerOrder") or e.get("metacheck:answerSet")):
             freq.sort(key=lambda x: -x[1])
         mode = stats.get("mode")
+        in_scale = [scale_at[i] for i in ref_ids(e.get("metacheck:inScale")) if i in scale_at]
         variables.append({k: v for k, v in {
             "name": e.get("name"),
             "label": e.get("description"),
@@ -446,7 +514,50 @@ def read_crate(path, local_file, code_file=None):
             "examples": e.get("metacheck:sampleValues") or e.get("valuePattern"),
             "label_from": e.get("metacheck:labelSource"),
             "quality": e.get("metacheck:quality"),
+            # its scale (a place in the study's scales), or 1 when it is a
+            # rating column in no scale
+            "sc": in_scale[0] if in_scale else None,
+            "fr": 1 if e.get("@id") in free_ids else None,
         }.items() if v is not None and v != ""})
+
+    # the scales metacheck found in the data files (metacheck:Scale), in the
+    # order of scale_at: name and where it came from, file, items, answer
+    # options, reliability, reversed items, what the scripts and stored scores
+    # say, the selection rule's probability and the GRIM verdict
+    scales = []
+    for e in graph:
+        if "metacheck:Scale" not in types(e):
+            continue
+        ev = []
+        for x in e.get("metacheck:evidence") or []:
+            if isinstance(x, dict):
+                x = {k: v for k, v in x.items() if k in ("source", "file", "line", "kind", "target", "column", "text")}
+                if isinstance(x.get("text"), str) and len(x["text"]) > 400:
+                    x["text"] = x["text"][:400] + " ..."
+                ev.append(x)
+        rel = e.get("metacheck:reliability") if isinstance(e.get("metacheck:reliability"), dict) else {}
+        scales.append(scrub({k: v for k, v in {
+            "name": e.get("name"),
+            "code": e.get("metacheck:instrumentCode"),
+            "abbr": e.get("metacheck:abbreviation"),
+            "ns": e.get("metacheck:nameSource"),
+            "conf": e.get("metacheck:nameConfidence"),
+            "file": file_at.get((ref_ids(e.get("metacheck:sourceFile")) or [None])[0]),
+            "items": [str(x) for x in e.get("metacheck:itemNames") or []],
+            "k": num(e.get("metacheck:numberOfItems")),
+            "refk": num(e.get("metacheck:referenceItemCount")),
+            "resp": e.get("metacheck:responseOptions") if isinstance(e.get("metacheck:responseOptions"), dict) else None,
+            "rel": {k: v for k, v in rel.items() if k != "itemRestCorrelation"} or None,
+            "irr": rel.get("itemRestCorrelation") if isinstance(rel.get("itemRestCorrelation"), dict) else None,
+            "rev": [str(x) for x in e.get("metacheck:reversedItems") or []] or None,
+            "ev": ev or None,
+            "p": num(e.get("metacheck:selectionProbability")),
+            "by": e.get("metacheck:proposedBy"),
+            "grim": e.get("metacheck:grim") if isinstance(e.get("metacheck:grim"), dict) else None,
+            # its OpenScales definition, by its path in the crate (build() puts
+            # the site's address of the file in its place)
+            "osd": (ref_ids(e.get("subjectOf")) or [None])[0],
+        }.items() if v is not None}))
 
     # how the study was run, as the crate gives it (mostly "unknown")
     study = [scrub({k: v for k, v in e.items() if k != "@type"} | {"type": types(e)})
@@ -504,6 +615,10 @@ def read_crate(path, local_file, code_file=None):
         "rp": repositories(files, src) or None,
         "pu": len(code["unnamed"]) if code and code.get("unnamed") else None,
         "ver": m.group(1) if m else None,
+        # the scales found, those named, and the rating columns in no scale
+        "sc": len(scales) or None,
+        "scn": sum(1 for x in scales if x.get("name")) or None,
+        "fr": len(free_ids) or None,
     }.items() if v is not None})
     detail = scrub({
         "id": slug, "src": src, "src_label": src_label, "key": key, "title": title,
@@ -511,7 +626,7 @@ def read_crate(path, local_file, code_file=None):
         "licence": lic, "date": root.get("datePublished"), "description": root.get("description"),
         "metacheck": m.group(1) if m else None,
         "files": files, "variables": variables, "study": study, "code": code,
-        "nrefs": len(refs) or None,
+        "nrefs": len(refs) or None, "scales": scales or None,
     })
     return summary, detail, refs
 
@@ -608,6 +723,61 @@ def write_references(out, with_refs):
     return {"references": sum(len(r) for _, _, r in with_refs), "works": len(order)}
 
 
+def add_scales(cols, i, detail):
+    """Adds the scales of study i to the columns of data/scales.json.zst:
+      c  the study (its place in crates.json)   n  the name ("" for a set
+      code  the instrument's code (named only)     no instrument was named for)
+      ns  where the name came from   k  the number of items   f  the file's name
+      it  the items' names   lb  the items' labels or questions (" | " between)
+      lo, hi  the lowest and highest answer   a  Cronbach's alpha
+      g  whether a GRIM test can be done ("yes", "no", "unknown")
+      gs  how the items were scored (mean, sum)   p  the selection rule's
+      probability"""
+    vs = detail["variables"]
+    files = detail["files"]
+    for k, s in enumerate(detail.get("scales") or []):
+        items = [v for v in vs if v.get("sc") == k]
+        labels = [v.get("label") or v.get("question") or "" for v in items]
+        resp = s.get("resp") or {}
+        grim = s.get("grim") or {}
+        fi = s.get("file")
+        for key, val in [("c", i), ("n", s.get("name") or ""), ("code", s.get("code") or ""),
+                         ("ns", s.get("ns") or ""), ("k", s.get("k")),
+                         ("f", files[fi]["p"].rsplit("/", 1)[-1] if fi is not None and fi < len(files) else ""),
+                         ("it", " ".join(s.get("items") or [])),
+                         ("lb", " | ".join(x for x in labels if x)[:2000]),
+                         ("lo", resp.get("min")), ("hi", resp.get("max")),
+                         ("a", sig((s.get("rel") or {}).get("alpha"), 3)),
+                         ("g", grim.get("testable") or ""), ("gs", grim.get("scoring") or ""),
+                         ("p", s.get("p"))]:
+            cols[key].append(val)
+
+
+def copy_osd(out, sid, detail, osd):
+    """Writes the OpenScales definition of each scale of study `sid` that has
+    one in `osd` ({path in the crate: local file}) to data/osd/<sid>/<code>.osd,
+    without spacing, and gives the scale the site's address of it ("osd"); a
+    scale whose file is missing gets none. Returns the number written."""
+    n = 0
+    for s in detail.get("scales") or []:
+        rel = s.pop("osd", None)
+        if not rel or rel not in osd:
+            continue
+        try:
+            with open(osd[rel], encoding="utf-8") as f:
+                rec = json.load(f)
+        except (OSError, ValueError) as e:
+            print(f"{sid}: {rel} not read ({e})", file=sys.stderr)
+            continue
+        name = os.path.basename(rel)
+        os.makedirs(os.path.join(out, "osd", sid), exist_ok=True)
+        with open(os.path.join(out, "osd", sid, name), "w", encoding="utf-8") as f:
+            json.dump(rec, f, ensure_ascii=False, separators=(",", ":"))
+        s["osd"] = f"data/osd/{urllib.parse.quote(sid)}/{urllib.parse.quote(name)}"
+        n += 1
+    return n
+
+
 def build(crates, out):
     os.makedirs(os.path.join(out, "crate"), exist_ok=True)
     # vars.json, column by column, one entry per variable:
@@ -639,9 +809,12 @@ def build(crates, out):
             cols[table].append(text)
         return at[table][text]
     seen = set()
+    # scales.json.zst, column by column, one entry per scale (write_scales())
+    sc_cols = {k: [] for k in ["c", "n", "code", "ns", "k", "f", "it", "lb", "lo", "hi", "a", "g", "gs", "p"]}
     with_code = []   # (study, id, code.jsonl.gz) for the code's full-text index
     with_refs = []   # (study, id, its references)
-    for path, local_file, code_file in crates:
+    n_osd = 0
+    for path, local_file, code_file, osd in crates:
         try:
             summary, detail, refs = read_crate(path, local_file, code_file)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
@@ -657,7 +830,9 @@ def build(crates, out):
             with_code.append((i, summary["id"], code_file))
         if refs:
             with_refs.append((i, summary["id"], refs))
+        n_osd += copy_osd(out, summary["id"], detail, osd)
         write_detail(out, summary["id"], detail)
+        add_scales(sc_cols, i, detail)
         for v in detail["variables"]:
             st = v.get("stats") or {}
             codes = "; ".join(f"{a} = {b}" for a, b in v.get("codes") or [])
@@ -684,6 +859,10 @@ def build(crates, out):
                 stats[k].append(val)
     code_db = build_code_db.build(with_code, os.path.join(out, "code"))
     cited = write_references(out, with_refs)
+    import zstandard
+    with open(os.path.join(out, "scales.json.zst"), "wb") as f:
+        f.write(zstandard.ZstdCompressor(level=19).compress(
+            json.dumps(sc_cols, ensure_ascii=False, separators=(",", ":")).encode("utf-8")))
     with open(os.path.join(out, "crates.json"), "w", encoding="utf-8") as f:
         json.dump(rows, f, ensure_ascii=False, separators=(",", ":"))
     for part, table in [("unit", "U"), ("shape", "S")]:
@@ -703,10 +882,12 @@ def build(crates, out):
             "crates": len(rows), "files": sum(r["nf"] for r in rows),
             "variables": len(cols["n"]), "sources": by_src,
             "labels": {s: SOURCES.get(s, s) for s in by_src}, "code_files": code_db["files"],
-            "references": cited["references"], "works": cited["works"]}
+            "references": cited["references"], "works": cited["works"],
+            "scales": len(sc_cols["c"])}
     with open(os.path.join(out, "meta.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False)
-    print(f"index: {meta['crates']} crates, {meta['files']} files, {meta['variables']} variables", flush=True)
+    print(f"index: {meta['crates']} crates, {meta['files']} files, {meta['variables']} variables, "
+          f"{meta['scales']} scales, {n_osd} scale definitions (.osd)", flush=True)
 
 
 def main():
