@@ -45,8 +45,8 @@
     // variables
     level: 0, type: 0, role: 0, concept: 0, unit: 0, shape: 0, hasCodes: false, hasLabel: false,
     minN: null, mLo: null, mHi: null,
-    // scales: named instruments or sets without a name, and only those a GRIM test fits
-    scKind: "", scGrim: false,
+    // scales: named instruments or sets without a name
+    scKind: "",
   };
   const PAGE = { studies: 50, vars: 100, code: 30, refs: 50, scales: 50 };
   // the kinds of file in crates.json's "kd", and the numbers packed in vars.json's "a"
@@ -651,7 +651,6 @@
   const scalesDb = sqlDb("data/scales/scales.json");
 
   const range = (lo, hi) => (lo != null && hi != null ? `${fmtNum(lo)} – ${fmtNum(hi)}` : "");
-  const grimChip = (g) => g === "yes" ? '<span class="chip">yes</span>' : g === "no" ? '<span class="chip warn">no</span>' : g ? `<span class="muted">${esc(g)}</span>` : "";
   const itemList = (it, n) => {
     const xs = String(it || "").split(" ").filter(Boolean);
     return `<span class="mono">${esc(xs.slice(0, n).join(", "))}${xs.length > n ? ", …" : ""}</span>`;
@@ -664,7 +663,6 @@
     const cond = [], args = [];
     if (S.scKind === "named") cond.push("name IS NOT NULL");
     if (S.scKind === "unnamed") cond.push("name IS NULL");
-    if (S.scGrim) cond.push("grim_testable = 'yes'");
     if (S.src) { cond.push("src = ?"); args.push(S.src); }
     if (q) { cond.push("scale_id IN (SELECT rowid FROM scale_text WHERE scale_text MATCH ?)"); args.push(q); }
     const where = cond.length ? " WHERE " + cond.join(" AND ") : "";
@@ -699,9 +697,9 @@
       return `<tr><td><a href="#/s/${esc(c.id)}">${esc(c.t)}</a></td>
         <td class="path">${esc(base(r.data_file || ""))}${r.osd_file ? ` <a href="${esc(r.osd_file)}" download title="its OpenScales file">.osd</a>` : ""}</td>
         <td class="n">${fmtInt(r.n_items)}</td><td>${itemList(r.items, 8)}</td><td class="n">${range(r.response_min, r.response_max)}</td>
-        <td class="n">${r.alpha != null ? fmtNum(r.alpha) : ""}</td><td>${esc(r.scoring && r.scoring !== "unknown" ? r.scoring : "")}</td><td>${grimChip(r.grim_testable)}</td></tr>`;
+        <td class="n">${r.alpha != null ? fmtNum(r.alpha) : ""}</td><td>${esc(r.scoring || "")}</td></tr>`;
     };
-    const head = "<thead><tr><th>Study</th><th>File</th><th>Items</th><th>Item names</th><th>Answers</th><th>α</th><th>Scored as</th><th>GRIM</th></tr></thead>";
+    const head = "<thead><tr><th>Study</th><th>File</th><th>Items</th><th>Item names</th><th>Answers</th><th>α</th><th>Scored as</th></tr></thead>";
     const cut = (t) => esc(t.length > 300 ? t.slice(0, 300) + " …" : t);
     $("results").innerHTML = '<div class="list">' + groups.map((g) => {
       const rs = byGroup[g.k] || [];
@@ -973,7 +971,7 @@
 
   // the scales metacheck found in the study's data files: name and where it
   // came from, items, answers, reliability, reversed items, how the items were
-  // scored (the scripts and stored score columns), and whether a GRIM test fits;
+  // scored (the scripts and stored score columns);
   // then the rating columns in no scale, by file
   function scalesSection(scs, files, vs) {
     const free = vs.filter((v) => v.fr);
@@ -985,7 +983,7 @@
       ? `stored score <span class="mono">${esc(e.column || "")}</span>: ${esc(e.text || "")}`
       : `<span class="mono">${esc(e.file || "")}${e.line ? ":" + esc(e.line) : ""}</span> ${esc(e.kind || "")}: <span class="mono">${esc(e.text || "")}</span>`;
     const rowsHtml = scs.map((s) => {
-      const r = s.rel || {}, g = s.grim || {}, resp = s.resp || {};
+      const r = s.rel || {}, resp = s.resp || {};
       const name = (s.name ? `${esc(s.name)}${NS[s.ns] ? `<div class="muted" style="font-size:12px">named from ${esc(NS[s.ns])}${s.conf ? ` (${esc(s.conf)} confidence)` : ""}</div>` : ""}` : '<span class="muted">no name</span>')
         // its definition in the OpenScales format (build_index.py copy_osd())
         + (s.osd ? `<div style="font-size:12px"><a href="${esc(s.osd)}" download>OpenScales file (.osd)</a></div>` : "");
@@ -1003,13 +1001,12 @@
         <td class="n">${range(resp.min, resp.max)}${(s.ans || []).length ? `<div class="muted" style="font-size:12px;text-align:left">${s.ans.map(([v, t]) => `${esc(fmtNum(v))} = ${esc(t)}`).join("<br>")}</div>` : ""}</td>
         <td class="n">${r.alpha != null ? fmtNum(r.alpha) : ""}${r.omegaTotal != null ? ` <span class="muted">ω ${fmtNum(r.omegaTotal)}</span>` : ""}${r.nComplete != null ? `<div class="muted" style="font-size:12px">N ${fmtInt(r.nComplete)}</div>` : ""}</td>
         <td>${(s.rev || []).length ? `<span class="mono">${esc(s.rev.join(", "))}</span>` : ""}</td>
-        <td>${esc(g.scoring && g.scoring !== "unknown" ? g.scoring : "")}</td>
-        <td>${grimChip(g.testable)}${g.scoreStep != null ? `<div class="muted" style="font-size:12px">step ${fmtNum(g.scoreStep)}</div>` : ""}</td></tr>`;
+        <td>${esc(s.sc || "")}</td></tr>`;
     }).join("");
     const byFile = {};
     free.forEach((v) => { const f = fname(v.file); (byFile[f] = byFile[f] || []).push(v.name); });
     return `<section><h2>Scales <span class="muted">(${fmtInt(scs.length)})</span></h2>
-      ${scs.length ? `<div class="table-wrap"><table><thead><tr><th>Scale</th><th>File</th><th>Items</th><th>Item names</th><th>Answers</th><th>α</th><th>Reversed</th><th>Scored as</th><th>GRIM</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>` : '<p class="muted">No scale was found in the data files.</p>'}
+      ${scs.length ? `<div class="table-wrap"><table><thead><tr><th>Scale</th><th>File</th><th>Items</th><th>Item names</th><th>Answers</th><th>α</th><th>Reversed</th><th>Scored as</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>` : '<p class="muted">No scale was found in the data files.</p>'}
       ${free.length ? `<h4>Rating columns in no scale <span class="muted">(${fmtInt(free.length)})</span></h4><dl class="kv">${Object.entries(byFile).map(([f, ns]) => `<dt class="path">${esc(f)}</dt><dd><span class="mono">${esc(ns.join(", "))}</span></dd>`).join("")}</dl>` : ""}
     </section>`;
   }
@@ -1065,14 +1062,13 @@
   // to how the page opens (the tab stays)
   function clearAll() {
     Object.assign(S, { q: "", src: "", facets: {}, ext: "", pkg: "", pkgShown: "", level: 0, type: 0, role: 0, concept: 0,
-      unit: 0, shape: 0, hasCodes: false, hasLabel: false, minN: null, mLo: null, mHi: null, codeLang: "", scKind: "", scGrim: false });
+      unit: 0, shape: 0, hasCodes: false, hasLabel: false, minN: null, mLo: null, mHi: null, codeLang: "", scKind: "" });
     for (const id of ["q", "src", "level", "type", "role", "concept", "unit", "shape", "min-n", "m-lo", "m-hi", "code-lang", "sc-kind"]) {
       const el = $(id);
       if (el.tagName === "SELECT") el.selectedIndex = 0; else el.value = "";
     }
     $("has-codes").checked = false;
     $("has-label").checked = false;
-    $("sc-grim").checked = false;
     S.limit = PAGE[S.tab];
     // (a link to the studies that cite a work is a search too)
     if (location.hash.startsWith("#/cites/")) history.replaceState(null, "", location.pathname + location.search);
@@ -1133,7 +1129,6 @@
   $("tab-refs").addEventListener("click", () => { S.tab = "refs"; S.limit = PAGE.refs; render(); });
   $("tab-scales").addEventListener("click", () => { S.tab = "scales"; S.limit = PAGE.scales; render(); });
   $("sc-kind").addEventListener("change", (e) => now(() => { S.scKind = e.target.value; }));
-  $("sc-grim").addEventListener("change", (e) => now(() => { S.scGrim = e.target.checked; }));
   $("code-lang").addEventListener("change", (e) => now(() => { S.codeLang = e.target.value; }));
   $("results").addEventListener("click", (e) => {
     const b = e.target.closest("[data-text]");

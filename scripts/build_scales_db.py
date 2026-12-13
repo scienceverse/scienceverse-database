@@ -21,7 +21,7 @@ Database tables:
   scales(scale_id, study, study_id, src, data_file, name, code, name_source,
          name_confidence, n_items, items, labels, answers, response_min,
          response_max, response_points, alpha, omega_total, n_complete,
-         reversed_items, scoring, grim_testable, selection_probability,
+         reversed_items, scoring, selection_probability,
          osd_file, group_key)
         one row per scale in a data file. `items` are the items' names
         (space between), `labels` their labels or questions (" | " between),
@@ -109,7 +109,7 @@ def scale_fields(d, s):
     whose detail is `d`."""
     files = d.get("files") or []
     fi = s.get("file")
-    rel, resp, grim = s.get("rel") or {}, s.get("resp") or {}, s.get("grim") or {}
+    rel, resp = s.get("rel") or {}, s.get("resp") or {}
     one = lambda x: (texts([x]) or [None])[0]
     return {"data_file": files[fi].get("p") if isinstance(fi, int) and 0 <= fi < len(files) else None,
             "name": one(s.get("name")), "code": one(s.get("code")), "name_source": s.get("ns"),
@@ -117,8 +117,8 @@ def scale_fields(d, s):
             "response_min": resp.get("min"), "response_max": resp.get("max"),
             "response_points": resp.get("points"), "alpha": rel.get("alpha"),
             "omega_total": rel.get("omegaTotal"), "n_complete": rel.get("nComplete"),
-            "reversed_items": texts(s.get("rev")), "scoring": grim.get("scoring"),
-            "grim_testable": grim.get("testable"), "selection_probability": s.get("p"),
+            "reversed_items": texts(s.get("rev")), "scoring": s.get("sc"),
+            "selection_probability": s.get("p"),
             "osd_file": s.get("osd")}
 
 
@@ -145,7 +145,7 @@ def build(rows, out_dir):
           data_file TEXT, name TEXT, code TEXT, name_source TEXT, name_confidence TEXT,
           n_items INTEGER, items TEXT, labels TEXT, answers TEXT, response_min REAL,
           response_max REAL, response_points INTEGER, alpha REAL, omega_total REAL,
-          n_complete INTEGER, reversed_items TEXT, scoring TEXT, grim_testable TEXT,
+          n_complete INTEGER, reversed_items TEXT, scoring TEXT,
           selection_probability REAL, osd_file TEXT, group_key TEXT);
         CREATE TABLE items (scale_id INTEGER, position INTEGER, item TEXT, text TEXT, reversed INTEGER);
         CREATE TABLE answer_options (scale_id INTEGER, value REAL, label TEXT);
@@ -167,13 +167,13 @@ def build(rows, out_dir):
         wording = osd_items(rec)
         answers_text = "; ".join(f"{number(v)} = {t}" for v, t in answers)
         group = ("n:" + (x["code"] or x["name"].lower())) if x["name"] else f"u:{scale_id}"
-        con.execute("INSERT INTO scales VALUES (" + ", ".join("?" * 25) + ")",
+        con.execute("INSERT INTO scales VALUES (" + ", ".join("?" * 24) + ")",
                     (scale_id, study, d.get("id"), d.get("src"), x["data_file"], x["name"], x["code"],
                      x["name_source"], x["name_confidence"], x["n_items"], " ".join(x["items"]),
                      " | ".join(t for t in labels if t)[:2000] or None, answers_text or None,
                      x["response_min"], x["response_max"], x["response_points"], x["alpha"],
                      x["omega_total"], x["n_complete"], "; ".join(x["reversed_items"]) or None,
-                     x["scoring"], x["grim_testable"], x["selection_probability"], x["osd_file"], group))
+                     x["scoring"], x["selection_probability"], x["osd_file"], group))
         rev = set(x["reversed_items"])
         con.executemany("INSERT INTO items VALUES (?, ?, ?, ?, ?)",
                         [(scale_id, n, it, wording.get(it), int(it in rev)) for n, it in enumerate(x["items"], 1)])
@@ -190,7 +190,7 @@ def build(rows, out_dir):
     # what the Scales tab counts and groups by, and filters on (app.js
     # renderScales), in one index, so that its first view reads the index and
     # not every row with its long labels
-    con.execute("CREATE INDEX scales_group ON scales (group_key, name, study, src, grim_testable)")
+    con.execute("CREATE INDEX scales_group ON scales (group_key, name, study, src)")
     con.execute("CREATE INDEX scales_study ON scales (study)")
     con.execute("CREATE INDEX items_scale ON items (scale_id)")
     con.execute("CREATE INDEX answers_scale ON answer_options (scale_id)")

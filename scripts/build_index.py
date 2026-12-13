@@ -402,6 +402,14 @@ def unnamed_packages(packages, refs):
     return [p for p in packages if not named(p) and not (tidy and p in TIDYVERSE)]
 
 
+def scored_before(rec):
+    """How a scale's items were made into a score ("mean", "sum" or "mean or
+    sum"), from the record in which an earlier metacheck wrote it; None when
+    it is not there or not known."""
+    how = rec.get("scoring") if isinstance(rec, dict) else None
+    return how if isinstance(how, str) and how != "unknown" else None
+
+
 def read_crate(path, local_file, code_file=None):
     with open(local_file, encoding="utf-8") as f:
         crate = json.load(f)
@@ -547,7 +555,8 @@ def read_crate(path, local_file, code_file=None):
     # the scales metacheck found in the data files (metacheck:Scale), in the
     # order of scale_at: name and where it came from, file, items, answer
     # options, reliability, reversed items, what the scripts and stored scores
-    # say, the selection rule's probability and the GRIM verdict
+    # say (with whether the items were summed or averaged) and the selection
+    # rule's probability
     scales = []
     for e in graph:
         if "metacheck:Scale" not in types(e):
@@ -577,7 +586,9 @@ def read_crate(path, local_file, code_file=None):
             "ev": ev or None,
             "p": num(e.get("metacheck:selectionProbability")),
             "by": e.get("metacheck:proposedBy"),
-            "grim": e.get("metacheck:grim") if isinstance(e.get("metacheck:grim"), dict) else None,
+            # "mean", "sum" or "mean or sum"; a crate written by an earlier
+            # metacheck has it as `scoring` in another record
+            "sc": e.get("metacheck:scoredAs") or scored_before(e.get("metacheck:grim")),
             # its OpenScales definition, by its path in the crate (build() puts
             # the site's address of the file in its place)
             "osd": (ref_ids(e.get("subjectOf")) or [None])[0],
