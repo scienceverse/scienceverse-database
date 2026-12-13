@@ -122,7 +122,7 @@ python scripts/extract_code.py researchbox
 | `data/crate/<id>.refs.json.zst` | the works its paper cites |
 | `data/refs.json.zst` | every work the studies cite, with the studies that cite it |
 | `data/code/` | the full-text index of the code (see below) |
-| `data/scales.json.zst` | every scale metacheck found in the data files, with its study, for the Scales tab |
+| `data/scales/` | every scale metacheck found in the data files: a database the Scales tab searches, and the same for download (see below) |
 | `data/osd/<id>/<code>.osd` | each scale's OpenScales file, as the RO-Crate's `openscales/<code>/<code>.osd`, without spacing; a study's page links to it |
 
 The `.zst` files are JSON compressed with zstd, which the page unpacks with [fzstd](https://github.com/101arrowz/fzstd) (MIT license, in `site/vendor/`). The variables of a study are split into parts because some studies are very large. One preprint has 112,964 variables, which is 139 MB as plain JSON.
@@ -136,6 +136,10 @@ The `.zst` files are JSON compressed with zstd, which the page unpacks with [fzs
 `scripts/build_code_db.py` writes a full-text index of the code as an SQLite database (FTS5) in chunks of 10 MB. The page searches it with [sql.js-httpvfs](https://github.com/phiresky/sql.js-httpvfs) (Apache-2.0 license, in `site/vendor/`), which only fetches the parts of the database a search needs. You will notice that the chunks are called `code.sqlite3.000.png` and so on, even though they are not images. The reason is that GitHub Pages compresses files it serves as `application/octet-stream` with gzip (in December 2026 it did so even for the demo of sql.js-httpvfs), and a browser cannot read a range of bytes from a gzipped file. Images are served as they are. The only change to the vendored `sqlite.worker.js` is that it adds `urlSuffix` from `code.json` to the address of each chunk.
 
 The index itself holds no text. The texts are stored separately, compressed with zstd per study together with its other versions (`data/code/blocks/<n>.zst`), and the page only fetches the blocks of the results it shows. A text that appears in several places, such as the same script in every version of a preprint, is indexed only once. This saves a lot of space. When I measured it on 16,569 distinct texts (197 MB of code), an index with the texts inside was 257 MB. Without the texts it is 49 MB, plus 30 MB for the texts compressed per study. Code repeats a lot within a study and its versions, which is why compressing per study works better than compressing each file separately (which gave 49 MB).
+
+### The scale search
+
+`scripts/build_scales_db.py` makes the scales into a database in the same way as the code: an SQLite database in chunks of 10 MB (`data/scales/scales.sqlite3.000.png`, ...), which the Scales tab searches with sql.js-httpvfs and the same rules as the code (a word is found whole, `panas*` is a prefix, `"strongly agree"` a phrase). Its tables are `studies`, `scales` (one row per scale in a data file: name, code, where the name came from, items, labels, labelled answers, answer range, reliability, reversed items, scoring, GRIM, the selection rule's probability), `items` (with their wording and whether they are reversed) and `answer_options`; `scale_text` is the full-text index of the names, items and answers. The full OpenScales records are kept apart, as `data/osd/<id>/<code>.osd`, and fetched only when one is opened, as the code's texts are kept in blocks. For download, `data/scales/openscales.sqlite.gz` is the same database in one file, and `data/scales/openscales.jsonl.gz` has one line per scale in a data file, with its study (title, DOI), the data file, what metacheck found in that file and its OpenScales record.
 
 ### The references
 

@@ -37,7 +37,7 @@
   }
 
   let meta = null, crates = [], vars = null, varsLoading = null, stats = null, statsLoading = null;
-  let works = null, worksLoading = null, scales = null, scalesLoading = null;
+  let works = null, worksLoading = null;
   const S = {
     tab: "studies", q: "", src: "", limit: 50,
     // studies: the options chosen in each facet (see FACETS), and one file format
@@ -140,7 +140,7 @@
     vars: "Search variable names, labels, questions, concepts and value codes",
     code: "Search the code: lmer, brm*, \"read csv\" …",
     refs: "Search the works the studies cite: title, author, journal, year or DOI",
-    scales: "Search scale names, item names and item labels",
+    scales: "Search scale names, items and answers: a word whole, panas* as a prefix, \"strongly agree\" as a phrase",
   };
 
   async function getJSON(url) {
@@ -384,7 +384,6 @@
   // The code's full-text index is an SQLite database in chunks
   // (data/code/code.sqlite3.000.png, ...; scripts/build_code_db.py). sql.js-httpvfs
   // queries it in a worker and fetches only the pages a query needs.
-  let codeDb = null, codeDbLoading = null;
   function loadScript(src) {
     return new Promise((ok, fail) => {
       const s = document.createElement("script");
@@ -392,40 +391,50 @@
       document.head.appendChild(s);
     });
   }
-  async function openCodeDb() {
-    if (codeDb) return codeDb;
-    if (!codeDbLoading) codeDbLoading = (async () => {
-      const cfg = await getJSON("data/code/code.json");
-      await loadScript("vendor/sql.js-httpvfs/index.js");
-      const config = Object.assign({}, cfg, { urlPrefix: new URL(cfg.urlPrefix, location.href).href });
-      const worker = await window.createDbWorker([{ from: "inline", config }],
-        new URL("vendor/sql.js-httpvfs/sqlite.worker.js", location.href).href,
-        new URL("vendor/sql.js-httpvfs/sql-wasm.wasm", location.href).href);
-      const langs = await worker.db.query("SELECT lang, count(*) AS n FROM files GROUP BY lang ORDER BY n DESC");
-      $("code-lang").innerHTML = '<option value="">Every language</option>' + langs.map((l) => `<option value="${esc(l.lang)}">${esc(l.lang)} (${fmtInt(l.n)})</option>`).join("");
-      $("code-lang").value = S.codeLang || "";
-      codeDb = worker;
-      return worker;
-    })();
-    // (a failed opening is not kept, so the next search tries again)
-    codeDbLoading.catch(() => { codeDbLoading = null; });
-    return codeDbLoading;
-  }
-
-  // A query of the code index. The worker fetches the index's pages with
-  // synchronous requests, which a passing network error ends without a retry;
-  // then the query is run again, up to twice, with a new worker.
-  async function codeQuery(sql, args) {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        const db = await openCodeDb();
-        return await db.db.query(sql, args);
-      } catch (e) {
-        if (attempt >= 2 || !/Failed to load|NetworkError|network/i.test(String(e && e.message || e))) throw e;
-        codeDb = null; codeDbLoading = null;
+  // A database of the index that the page queries in the browser (the code,
+  // the scales), as its file `cfgUrl` describes: `open()` starts its worker
+  // (and runs `onOpen` with it once), `query()` runs a query. The worker
+  // fetches the database's pages with synchronous requests, which a passing
+  // network error ends without a retry; then the query is run again, up to
+  // twice, with a new worker. A failed opening is not kept, so the next
+  // query tries again.
+  function sqlDb(cfgUrl, onOpen) {
+    let db = null, loading = null;
+    async function open() {
+      if (db) return db;
+      if (!loading) loading = (async () => {
+        const cfg = await getJSON(cfgUrl);
+        await loadScript("vendor/sql.js-httpvfs/index.js");
+        const config = Object.assign({}, cfg, { urlPrefix: new URL(cfg.urlPrefix, location.href).href });
+        const worker = await window.createDbWorker([{ from: "inline", config }],
+          new URL("vendor/sql.js-httpvfs/sqlite.worker.js", location.href).href,
+          new URL("vendor/sql.js-httpvfs/sql-wasm.wasm", location.href).href);
+        if (onOpen) await onOpen(worker);
+        db = worker;
+        return worker;
+      })();
+      loading.catch(() => { loading = null; });
+      return loading;
+    }
+    async function query(sql, args) {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await (await open()).db.query(sql, args);
+        } catch (e) {
+          if (attempt >= 2 || !/Failed to load|NetworkError|network/i.test(String(e && e.message || e))) throw e;
+          db = null; loading = null;
+        }
       }
     }
+    return { open, query };
   }
+  const codeDb = sqlDb("data/code/code.json", async (worker) => {
+    const langs = await worker.db.query("SELECT lang, count(*) AS n FROM files GROUP BY lang ORDER BY n DESC");
+    $("code-lang").innerHTML = '<option value="">Every language</option>' + langs.map((l) => `<option value="${esc(l.lang)}">${esc(l.lang)} (${fmtInt(l.n)})</option>`).join("");
+    $("code-lang").value = S.codeLang || "";
+  });
+  const openCodeDb = () => codeDb.open();
+  const codeQuery = (sql, args) => codeDb.query(sql, args);
 
   // the search as FTS5 reads it: each word or "phrase" quoted, a word's own
   // * kept as a prefix search; AND, OR and NOT are passed on as they are
@@ -629,18 +638,10 @@
   }
 
   // ── scales ──────────────────────────────────────────────────────────────────
-  // every scale metacheck found in the studies' data files
-  // (data/scales.json.zst; build_index.py add_scales), column by column
-  async function loadScales() {
-    if (scales) return scales;
-    if (!scalesLoading) scalesLoading = getZst("data/scales.json.zst").then((t) => {
-      t._s = t.c.map((c, i) => [t.n[i], t.code[i].replace(/_/g, " "), t.it[i], t.lb[i], t.f[i]].join(" ").toLowerCase());
-      scales = t;
-      return t;
-    });
-    scalesLoading.catch(() => { scalesLoading = null; });
-    return scalesLoading;
-  }
+  // every scale metacheck found in the studies' data files: a database
+  // (data/scales/scales.sqlite3.000.png, ...; scripts/build_scales_db.py),
+  // queried as the code is, with the code's search rules
+  const scalesDb = sqlDb("data/scales/scales.json");
 
   const range = (lo, hi) => (lo != null && hi != null ? `${fmtNum(lo)} – ${fmtNum(hi)}` : "");
   const grimChip = (g) => g === "yes" ? '<span class="chip">yes</span>' : g === "no" ? '<span class="chip warn">no</span>' : g ? `<span class="muted">${esc(g)}</span>` : "";
@@ -649,51 +650,65 @@
     return `<span class="mono">${esc(xs.slice(0, n).join(", "))}${xs.length > n ? ", …" : ""}</span>`;
   };
 
+  let scalesSeq = 0;
   async function renderScales() {
-    if (!scales) {
-      $("count").textContent = meta.scales ? `Loading ${fmtInt(meta.scales)} scales …` : "Loading the scales …";
-      $("results").innerHTML = "";
-      try { await loadScales(); } catch (e) { $("results").innerHTML = `<div class="empty">The scales could not be loaded (${esc(e.message)}).</div>`; return; }
-      if (S.tab !== "scales") return;
+    const seq = ++scalesSeq;
+    const q = ftsQuery(S.q.trim());
+    const cond = [], args = [];
+    if (S.scKind === "named") cond.push("name IS NOT NULL");
+    if (S.scKind === "unnamed") cond.push("name IS NULL");
+    if (S.scGrim) cond.push("grim_testable = 'yes'");
+    if (S.src) { cond.push("src = ?"); args.push(S.src); }
+    if (q) { cond.push("scale_id IN (SELECT rowid FROM scale_text WHERE scale_text MATCH ?)"); args.push(q); }
+    const where = cond.length ? " WHERE " + cond.join(" AND ") : "";
+    $("count").textContent = "Searching the scales …";
+    let cfg, tot, groups, rows;
+    try {
+      cfg = await getJSON("data/scales/scales.json");
+      // a named instrument is one group (group_key: its code, else its name);
+      // a set without a name is a group of its own
+      tot = (await scalesDb.query(`SELECT count(*) AS n, count(DISTINCT group_key) AS g,
+        count(DISTINCT CASE WHEN name IS NOT NULL THEN group_key END) AS named FROM scales${where}`, args))[0];
+      groups = await scalesDb.query(`SELECT group_key AS k, max(name) AS gname, count(DISTINCT study) AS ns
+        FROM scales${where} GROUP BY group_key ORDER BY ns DESC, gname IS NULL, gname LIMIT ${S.limit}`, args);
+      rows = groups.length ? await scalesDb.query(`SELECT * FROM scales${where}${where ? " AND" : " WHERE"}
+        group_key IN (${groups.map(() => "?").join(",")}) ORDER BY scale_id`, args.concat(groups.map((g) => g.k))) : [];
+    } catch (e) {
+      if (seq !== scalesSeq) return;
+      $("count").textContent = "";
+      $("results").innerHTML = `<div class="empty">The scales could not be searched (${esc(e.message || e)}).</div>`;
+      return;
     }
-    const T = scales, ts = terms(S.q);
-    // a named instrument is one group, by its code; a set without a name is a group of its own
-    const groups = new Map();
-    let total = 0;
-    for (let i = 0; i < T.c.length; i++) {
-      const named = !!T.n[i];
-      if (S.scKind === "named" && !named) continue;
-      if (S.scKind === "unnamed" && named) continue;
-      if (S.scGrim && T.g[i] !== "yes") continue;
-      if (S.src && crates[T.c[i]].src !== S.src) continue;
-      if (ts.length && !hit(T._s[i], ts)) continue;
-      total++;
-      const key = named ? "n:" + (T.code[i] || T.n[i].toLowerCase()) : "u:" + i;
-      if (!groups.has(key)) groups.set(key, { named, name: T.n[i], rows: [], studies: new Set() });
-      const g = groups.get(key);
-      g.rows.push(i);
-      g.studies.add(T.c[i]);
-    }
-    const list = [...groups.values()].sort((a, b) => b.studies.size - a.studies.size || (a.named === b.named ? 0 : a.named ? -1 : 1) || String(a.name).localeCompare(String(b.name)));
-    const nInstr = list.filter((g) => g.named).length;
-    $("count").textContent = `${fmtInt(total)} of ${fmtInt(T.c.length)} scales; ${fmtInt(nInstr)} named instrument${nInstr === 1 ? "" : "s"}, ${fmtInt(list.length - nInstr)} set${list.length - nInstr === 1 ? "" : "s"} without a name`;
-    if (!total) { $("results").innerHTML = '<div class="empty">No scale matches.</div>'; return; }
-    const row = (i) => {
-      const c = crates[T.c[i]];
-      return `<tr><td><a href="#/s/${esc(c.id)}">${esc(c.t)}</a></td><td class="path">${esc(T.f[i])}</td>
-        <td class="n">${fmtInt(T.k[i])}</td><td>${itemList(T.it[i], 8)}</td><td class="n">${range(T.lo[i], T.hi[i])}</td>
-        <td class="n">${T.a[i] != null ? fmtNum(T.a[i]) : ""}</td><td>${esc(T.gs[i] === "unknown" ? "" : T.gs[i])}</td><td>${grimChip(T.g[i])}</td></tr>`;
+    if (seq !== scalesSeq || S.tab !== "scales") return;
+    const dl = cfg.download || {};
+    $("count").innerHTML = `${fmtInt(tot.n)} of ${fmtInt(cfg.scales)} scales; ${fmtInt(tot.named)} named instrument${tot.named === 1 ? "" : "s"}, ${fmtInt(tot.g - tot.named)} set${tot.g - tot.named === 1 ? "" : "s"} without a name`
+      // the whole database, and every OpenScales record, for download
+      + (cfg.scales && dl.sqlite ? ` · download all: <a href="${esc(dl.sqlite)}" download>SQLite</a>, <a href="${esc(dl.jsonl)}" download>JSON lines</a>` : "");
+    if (!tot.n) { $("results").innerHTML = '<div class="empty">No scale matches.</div>'; return; }
+    const byGroup = {};
+    rows.forEach((r) => (byGroup[r.group_key] = byGroup[r.group_key] || []).push(r));
+    const row = (r) => {
+      const c = crates[r.study];
+      return `<tr><td><a href="#/s/${esc(c.id)}">${esc(c.t)}</a></td>
+        <td class="path">${esc(base(r.data_file || ""))}${r.osd_file ? ` <a href="${esc(r.osd_file)}" download title="its OpenScales file">.osd</a>` : ""}</td>
+        <td class="n">${fmtInt(r.n_items)}</td><td>${itemList(r.items, 8)}</td><td class="n">${range(r.response_min, r.response_max)}</td>
+        <td class="n">${r.alpha != null ? fmtNum(r.alpha) : ""}</td><td>${esc(r.scoring && r.scoring !== "unknown" ? r.scoring : "")}</td><td>${grimChip(r.grim_testable)}</td></tr>`;
     };
     const head = "<thead><tr><th>Study</th><th>File</th><th>Items</th><th>Item names</th><th>Answers</th><th>α</th><th>Scored as</th><th>GRIM</th></tr></thead>";
-    $("results").innerHTML = '<div class="list">' + list.slice(0, S.limit).map((g) => {
-      const first = g.rows[0];
-      const title = g.named ? esc(g.name) : `<span class="muted">No name:</span> ${itemList(T.it[first], 6)}`;
-      const labels = !g.named && T.lb[first] ? `<div class="ref-m">${esc(T.lb[first].length > 300 ? T.lb[first].slice(0, 300) + " …" : T.lb[first])}</div>` : "";
-      const table = `<div class="table-wrap"><table>${head}<tbody>${g.rows.map(row).join("")}</tbody></table></div>`;
+    const cut = (t) => esc(t.length > 300 ? t.slice(0, 300) + " …" : t);
+    $("results").innerHTML = '<div class="list">' + groups.map((g) => {
+      const rs = byGroup[g.k] || [];
+      const first = rs[0] || {};
+      const title = g.gname ? esc(g.gname) : `<span class="muted">No name:</span> ${itemList(first.items, 6)}`;
+      const labels = !g.gname && first.labels ? `<div class="ref-m">${cut(first.labels)}</div>` : "";
+      // (the answers as the first data file with labelled answers gives them)
+      const withAnswers = rs.find((r) => r.answers);
+      const answers = withAnswers ? `<div class="ref-m">Answers: ${cut(withAnswers.answers)}</div>` : "";
+      const table = `<div class="table-wrap"><table>${head}<tbody>${rs.map(row).join("")}</tbody></table></div>`;
       return `<div class="hit work"><div class="ref-t">${title}</div>
-        <div class="ref-m">${fmtInt(g.studies.size)} stud${g.studies.size === 1 ? "y" : "ies"}${g.rows.length > g.studies.size ? `, ${fmtInt(g.rows.length)} data files` : ""}</div>${labels}
-        ${g.rows.length <= 3 ? table : `<details class="ref-by"><summary>show the ${fmtInt(g.rows.length)} data files</summary>${table}</details>`}</div>`;
-    }).join("") + "</div>" + moreButton(list.length);
+        <div class="ref-m">${fmtInt(g.ns)} stud${g.ns === 1 ? "y" : "ies"}${rs.length > g.ns ? `, ${fmtInt(rs.length)} data files` : ""}</div>${labels}${answers}
+        ${rs.length <= 3 ? table : `<details class="ref-by"><summary>show the ${fmtInt(rs.length)} data files</summary>${table}</details>`}</div>`;
+    }).join("") + "</div>" + moreButton(tot.g);
   }
 
   function moreButton(total) {

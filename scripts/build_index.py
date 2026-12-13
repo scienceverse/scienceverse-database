@@ -9,8 +9,10 @@ a local copy of them), reads it, and writes the files the website reads:
   data/crate/<slug>.json    one crate in full: its files, variables and study
   data/crate/<slug>.refs.json.zst  the works its paper cites
   data/refs.json.zst        every work the studies cite, with the studies
-  data/scales.json.zst      every scale metacheck found in the data files,
-                            with its study (metacheck 0.5.2.32 and later)
+  data/scales/               every scale metacheck found in the data files
+                            (metacheck 0.5.2.32 and later), with its study: a
+                            database the site queries and that can be
+                            downloaded (build_scales_db.py)
   data/osd/<slug>/<code>.osd  each scale's definition in the OpenScales
                             format, as the crate's openscales/<code>/<code>.osd
                             (metacheck 0.5.2.39 and later), without spacing
@@ -46,6 +48,7 @@ import urllib.request
 
 from code_features import features
 import build_code_db
+import build_scales_db
 
 ROOTS = ["/metacheck_downloads", "/rocrates"]
 CRATE = "ro-crate-metadata.json"
@@ -723,43 +726,14 @@ def write_references(out, with_refs):
     return {"references": sum(len(r) for _, _, r in with_refs), "works": len(order)}
 
 
-def add_scales(cols, i, detail):
-    """Adds the scales of study i to the columns of data/scales.json.zst:
-      c  the study (its place in crates.json)   n  the name ("" for a set
-      code  the instrument's code (named only)     no instrument was named for)
-      ns  where the name came from   k  the number of items   f  the file's name
-      it  the items' names   lb  the items' labels or questions (" | " between)
-      lo, hi  the lowest and highest answer   a  Cronbach's alpha
-      g  whether a GRIM test can be done ("yes", "no", "unknown")
-      gs  how the items were scored (mean, sum)   p  the selection rule's
-      probability"""
-    vs = detail["variables"]
-    files = detail["files"]
-    for k, s in enumerate(detail.get("scales") or []):
-        items = [v for v in vs if v.get("sc") == k]
-        labels = [v.get("label") or v.get("question") or "" for v in items]
-        resp = s.get("resp") or {}
-        grim = s.get("grim") or {}
-        fi = s.get("file")
-        for key, val in [("c", i), ("n", s.get("name") or ""), ("code", s.get("code") or ""),
-                         ("ns", s.get("ns") or ""), ("k", s.get("k")),
-                         ("f", files[fi]["p"].rsplit("/", 1)[-1] if fi is not None and fi < len(files) else ""),
-                         ("it", " ".join(s.get("items") or [])),
-                         ("lb", " | ".join(x for x in labels if x)[:2000]),
-                         ("lo", resp.get("min")), ("hi", resp.get("max")),
-                         ("a", sig((s.get("rel") or {}).get("alpha"), 3)),
-                         ("g", grim.get("testable") or ""), ("gs", grim.get("scoring") or ""),
-                         ("p", s.get("p"))]:
-            cols[key].append(val)
-
-
 def copy_osd(out, sid, detail, osd):
     """Writes the OpenScales definition of each scale of study `sid` that has
     one in `osd` ({path in the crate: local file}) to data/osd/<sid>/<code>.osd,
     without spacing, and gives the scale the site's address of it ("osd"); a
-    scale whose file is missing gets none. Returns the number written."""
-    n = 0
-    for s in detail.get("scales") or []:
+    scale whose file is missing gets none. Returns the records read, by the
+    scale's place in the study's scales."""
+    recs = {}
+    for k, s in enumerate(detail.get("scales") or []):
         rel = s.pop("osd", None)
         if not rel or rel not in osd:
             continue
@@ -774,8 +748,8 @@ def copy_osd(out, sid, detail, osd):
         with open(os.path.join(out, "osd", sid, name), "w", encoding="utf-8") as f:
             json.dump(rec, f, ensure_ascii=False, separators=(",", ":"))
         s["osd"] = f"data/osd/{urllib.parse.quote(sid)}/{urllib.parse.quote(name)}"
-        n += 1
-    return n
+        recs[k] = rec
+    return recs
 
 
 def build(crates, out):
@@ -809,8 +783,9 @@ def build(crates, out):
             cols[table].append(text)
         return at[table][text]
     seen = set()
-    # scales.json.zst, column by column, one entry per scale (write_scales())
-    sc_cols = {k: [] for k in ["c", "n", "code", "ns", "k", "f", "it", "lb", "lo", "hi", "a", "g", "gs", "p"]}
+    # (study, its detail, the scale's place, the scale, its OpenScales record
+    # or None) for the scales' database (build_scales_db.py)
+    scale_rows = []
     with_code = []   # (study, id, code.jsonl.gz) for the code's full-text index
     with_refs = []   # (study, id, its references)
     n_osd = 0
@@ -830,9 +805,11 @@ def build(crates, out):
             with_code.append((i, summary["id"], code_file))
         if refs:
             with_refs.append((i, summary["id"], refs))
-        n_osd += copy_osd(out, summary["id"], detail, osd)
+        recs = copy_osd(out, summary["id"], detail, osd)
+        n_osd += len({x["osd"] for x in detail.get("scales") or [] if x.get("osd")})
         write_detail(out, summary["id"], detail)
-        add_scales(sc_cols, i, detail)
+        for k, s in enumerate(detail.get("scales") or []):
+            scale_rows.append((i, detail, k, s, recs.get(k)))
         for v in detail["variables"]:
             st = v.get("stats") or {}
             codes = "; ".join(f"{a} = {b}" for a, b in v.get("codes") or [])
@@ -859,10 +836,7 @@ def build(crates, out):
                 stats[k].append(val)
     code_db = build_code_db.build(with_code, os.path.join(out, "code"))
     cited = write_references(out, with_refs)
-    import zstandard
-    with open(os.path.join(out, "scales.json.zst"), "wb") as f:
-        f.write(zstandard.ZstdCompressor(level=19).compress(
-            json.dumps(sc_cols, ensure_ascii=False, separators=(",", ":")).encode("utf-8")))
+    scales_db = build_scales_db.build(scale_rows, os.path.join(out, "scales"))
     with open(os.path.join(out, "crates.json"), "w", encoding="utf-8") as f:
         json.dump(rows, f, ensure_ascii=False, separators=(",", ":"))
     for part, table in [("unit", "U"), ("shape", "S")]:
@@ -883,7 +857,7 @@ def build(crates, out):
             "variables": len(cols["n"]), "sources": by_src,
             "labels": {s: SOURCES.get(s, s) for s in by_src}, "code_files": code_db["files"],
             "references": cited["references"], "works": cited["works"],
-            "scales": len(sc_cols["c"])}
+            "scales": scales_db["scales"]}
     with open(os.path.join(out, "meta.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False)
     print(f"index: {meta['crates']} crates, {meta['files']} files, {meta['variables']} variables, "

@@ -1,0 +1,199 @@
+"""The database of the scales metacheck found in the studies' data files,
+which the website queries in the browser, as it queries the code
+(build_code_db.py), and which can be downloaded whole.
+
+build(rows, out_dir) writes, in out_dir:
+  scales.sqlite3.000.png, ...   the database, cut into chunks of CHUNK bytes;
+                                sql.js-httpvfs reads only the pages a search
+                                needs (.png: see build_code_db.py)
+  scales.json                   how the website opens it
+  openscales.sqlite.gz          the same database in one file, for download
+  openscales.jsonl.gz           every scale in a data file, one line each: its
+                                study, the data file, what metacheck found in
+                                that file, and its OpenScales record
+`rows` is a list of (study index in crates.json, the study's detail as
+build_index.read_crate() gives it, the scale's place in the detail's scales,
+the scale, its OpenScales record or None).
+
+Database tables:
+  studies(study, study_id, src, source, title, doi, url)
+        one row per study with scales; `study` is its place in crates.json
+  scales(scale_id, study, study_id, src, data_file, name, code, name_source,
+         name_confidence, n_items, items, labels, answers, response_min,
+         response_max, response_points, alpha, omega_total, n_complete,
+         reversed_items, scoring, grim_testable, selection_probability,
+         osd_file, group_key)
+        one row per scale in a data file. `items` are the items' names
+        (space between), `labels` their labels or questions (" | " between),
+        `answers` the labelled answers ("1 = Never; 5 = Always"), `osd_file`
+        the site's address of its OpenScales file (data/osd/...), and
+        `group_key` the same for every scale of one named instrument (its
+        code, else its name) and of its own for a set without a name
+  items(scale_id, position, item, text, reversed)
+        the items, with their wording from the OpenScales record
+  answer_options(scale_id, value, label)
+        the labelled answers
+  scale_text
+        FTS5 without the texts themselves (content=''), rowid = scale_id: it
+        finds which scales a search matches, with the code's rules (words are
+        letters, digits and "_"; "panas*" a prefix, "strongly agree" a
+        phrase). Its text is the name, the code, the items' names, labels and
+        wording, the answers and the data file's name; a name with "_" is also
+        given in its parts, so "panas" finds the item panas_1.
+
+The full OpenScales records are kept apart, as data/osd/<study>/<code>.osd
+(build_index.copy_osd()), and fetched only when one is opened, as the code's
+texts are kept apart in blocks.
+"""
+import gzip
+import json
+import os
+import shutil
+import sqlite3
+
+CHUNK = 10 * 1024 * 1024
+PAGE = 1024
+# the chunks' extension: a type GitHub Pages does not compress (build_code_db.py)
+SUFFIX = ".png"
+
+
+def osd_answers(rec):
+    """The labelled answer options of an OpenScales record, as (value, label),
+    lowest first: likert_options' labels are translation keys (null: a point
+    shown by its number only)."""
+    if not isinstance(rec, dict):
+        return []
+    lik = (rec.get("definition") or {}).get("likert_options") or {}
+    text = ((rec.get("translations") or {}).get("default")) or {}
+    lo = lik.get("min")
+    if not isinstance(lo, (int, float)) or isinstance(lo, bool):
+        return []
+    return [(lo + n, text.get(key, key)) for n, key in enumerate(lik.get("labels") or []) if isinstance(key, str)]
+
+
+def osd_items(rec):
+    """The items of an OpenScales record as {id: text}."""
+    if not isinstance(rec, dict):
+        return {}
+    text = ((rec.get("translations") or {}).get("default")) or {}
+    return {it.get("id"): text.get(it.get("text_key")) for it in (rec.get("definition") or {}).get("items") or []
+            if isinstance(it, dict) and it.get("text_key")}
+
+
+def number(x):
+    """A whole number as an int ("1", not "1.0"), else as it is."""
+    return int(x) if isinstance(x, float) and x.is_integer() else x
+
+
+def scale_fields(d, s):
+    """What the database and the JSON lines say of scale `s` of the study
+    whose detail is `d`."""
+    files = d.get("files") or []
+    fi = s.get("file")
+    rel, resp, grim = s.get("rel") or {}, s.get("resp") or {}, s.get("grim") or {}
+    return {"data_file": files[fi]["p"] if fi is not None and fi < len(files) else None,
+            "name": s.get("name"), "code": s.get("code"), "name_source": s.get("ns"),
+            "name_confidence": s.get("conf"), "n_items": s.get("k"), "items": s.get("items") or [],
+            "response_min": resp.get("min"), "response_max": resp.get("max"),
+            "response_points": resp.get("points"), "alpha": rel.get("alpha"),
+            "omega_total": rel.get("omegaTotal"), "n_complete": rel.get("nComplete"),
+            "reversed_items": s.get("rev") or [], "scoring": grim.get("scoring"),
+            "grim_testable": grim.get("testable"), "selection_probability": s.get("p"),
+            "osd_file": s.get("osd")}
+
+
+def scale_labels(d, k):
+    """The labels (else questions) of the items of the study's k-th scale, from
+    its variables."""
+    return [v.get("label") or v.get("question") or "" for v in d.get("variables") or [] if v.get("sc") == k]
+
+
+def build(rows, out_dir):
+    os.makedirs(out_dir, exist_ok=True)
+    for f in os.listdir(out_dir):
+        if f.startswith("scales.sqlite3") or f.startswith("openscales."):
+            os.remove(os.path.join(out_dir, f))
+    db_path = os.path.join(out_dir, "scales.sqlite3")
+    con = sqlite3.connect(db_path)
+    con.execute(f"PRAGMA page_size = {PAGE}")
+    con.execute("PRAGMA journal_mode = OFF")
+    con.executescript("""
+        CREATE TABLE studies (study INTEGER PRIMARY KEY, study_id TEXT, src TEXT, source TEXT,
+          title TEXT, doi TEXT, url TEXT);
+        CREATE TABLE scales (scale_id INTEGER PRIMARY KEY, study INTEGER, study_id TEXT, src TEXT,
+          data_file TEXT, name TEXT, code TEXT, name_source TEXT, name_confidence TEXT,
+          n_items INTEGER, items TEXT, labels TEXT, answers TEXT, response_min REAL,
+          response_max REAL, response_points INTEGER, alpha REAL, omega_total REAL,
+          n_complete INTEGER, reversed_items TEXT, scoring TEXT, grim_testable TEXT,
+          selection_probability REAL, osd_file TEXT, group_key TEXT);
+        CREATE TABLE items (scale_id INTEGER, position INTEGER, item TEXT, text TEXT, reversed INTEGER);
+        CREATE TABLE answer_options (scale_id INTEGER, value REAL, label TEXT);
+    """)
+    con.execute("CREATE VIRTUAL TABLE scale_text USING fts5(text, content = '', "
+                "tokenize = \"unicode61 tokenchars '_'\")")
+
+    jsonl = gzip.open(os.path.join(out_dir, "openscales.jsonl.gz"), "wt", encoding="utf-8", compresslevel=9)
+    seen = set()
+    for scale_id, (study, d, k, s, rec) in enumerate(rows, 1):
+        if study not in seen:
+            seen.add(study)
+            con.execute("INSERT INTO studies VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (study, d.get("id"), d.get("src"), d.get("src_label"), d.get("title"), d.get("doi"),
+                         d.get("url") if isinstance(d.get("url"), str) else None))
+        x = scale_fields(d, s)
+        labels = scale_labels(d, k)
+        answers = osd_answers(rec)
+        wording = osd_items(rec)
+        answers_text = "; ".join(f"{number(v)} = {t}" for v, t in answers)
+        group = ("n:" + (x["code"] or x["name"].lower())) if x["name"] else f"u:{scale_id}"
+        con.execute("INSERT INTO scales VALUES (" + ", ".join("?" * 25) + ")",
+                    (scale_id, study, d.get("id"), d.get("src"), x["data_file"], x["name"], x["code"],
+                     x["name_source"], x["name_confidence"], x["n_items"], " ".join(x["items"]),
+                     " | ".join(t for t in labels if t)[:2000] or None, answers_text or None,
+                     x["response_min"], x["response_max"], x["response_points"], x["alpha"],
+                     x["omega_total"], x["n_complete"], "; ".join(x["reversed_items"]) or None,
+                     x["scoring"], x["grim_testable"], x["selection_probability"], x["osd_file"], group))
+        rev = set(x["reversed_items"])
+        con.executemany("INSERT INTO items VALUES (?, ?, ?, ?, ?)",
+                        [(scale_id, n, it, wording.get(it), int(it in rev)) for n, it in enumerate(x["items"], 1)])
+        con.executemany("INSERT INTO answer_options VALUES (?, ?, ?)", [(scale_id, v, t) for v, t in answers])
+        names = [x["name"] or "", x["code"] or ""] + x["items"]
+        text = " ".join(names + [n.replace("_", " ") for n in names if "_" in n] + labels
+                        + [t for t in wording.values() if t] + [t for _, t in answers]
+                        + [os.path.basename(x["data_file"] or "")])
+        con.execute("INSERT INTO scale_text (rowid, text) VALUES (?, ?)", (scale_id, text))
+        line = {"study_id": d.get("id"), "source": d.get("src_label"), "title": d.get("title"),
+                "doi": d.get("doi"), "url": d.get("url"), **x, "osd": rec}
+        jsonl.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
+    jsonl.close()
+    con.execute("CREATE INDEX scales_group ON scales (group_key)")
+    con.execute("CREATE INDEX scales_study ON scales (study)")
+    con.execute("CREATE INDEX items_scale ON items (scale_id)")
+    con.execute("CREATE INDEX answers_scale ON answer_options (scale_id)")
+    con.execute("INSERT INTO scale_text (scale_text) VALUES ('optimize')")
+    con.commit()
+    con.execute("VACUUM")
+    con.close()
+
+    size = os.path.getsize(db_path)
+    with open(db_path, "rb") as src, gzip.open(os.path.join(out_dir, "openscales.sqlite.gz"), "wb", compresslevel=9) as dst:
+        shutil.copyfileobj(src, dst)
+    parts = 0
+    with open(db_path, "rb") as f:
+        while True:
+            chunk = f.read(CHUNK)
+            if not chunk:
+                break
+            with open(f"{db_path}.{parts:03d}{SUFFIX}", "wb") as g:
+                g.write(chunk)
+            parts += 1
+    os.remove(db_path)
+    config = {"serverMode": "chunked", "requestChunkSize": PAGE * 4, "databaseLengthBytes": size,
+              "serverChunkSize": CHUNK, "urlPrefix": "data/scales/scales.sqlite3.", "suffixLength": 3,
+              "urlSuffix": SUFFIX, "scales": len(rows), "studies": len(seen),
+              "download": {"sqlite": "data/scales/openscales.sqlite.gz", "jsonl": "data/scales/openscales.jsonl.gz"}}
+    with open(os.path.join(out_dir, "scales.json"), "w", encoding="utf-8") as f:
+        json.dump(config, f)
+    print(f"scales database: {len(rows)} scales of {len(seen)} studies; {size / 1e6:.1f} MB in {parts} chunks",
+          flush=True)
+    return config
