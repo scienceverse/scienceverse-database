@@ -155,6 +155,8 @@ def build(rows, out_dir):
 
     jsonl = gzip.open(os.path.join(out_dir, "openscales.jsonl.gz"), "wt", encoding="utf-8", compresslevel=9)
     seen = set()
+    # a scale counts once per data file: its occasions in one file are one scale
+    uses = set()
     for scale_id, (study, d, k, s, rec) in enumerate(rows, 1):
         if study not in seen:
             seen.add(study)
@@ -170,6 +172,7 @@ def build(rows, out_dir):
         # in its study with its occasions and its other files (one .osd file)
         group = ("n:" + (x["code"] or x["name"].lower())) if x["name"] else \
             (f"o:{study}:{x['osd_file']}" if x["osd_file"] else f"u:{scale_id}")
+        uses.add((study, x["data_file"], group))
         con.execute("INSERT INTO scales VALUES (" + ", ".join("?" * 25) + ")",
                     (scale_id, study, d.get("id"), d.get("src"), x["data_file"], x["name"], x["code"],
                      x["name_source"], x["name_confidence"], x["n_items"], " ".join(x["items"]),
@@ -217,10 +220,10 @@ def build(rows, out_dir):
     os.remove(db_path)
     config = {"serverMode": "chunked", "requestChunkSize": PAGE * 4, "databaseLengthBytes": size,
               "serverChunkSize": CHUNK, "urlPrefix": "data/scales/scales.sqlite3.", "suffixLength": 3,
-              "urlSuffix": SUFFIX, "scales": len(rows), "studies": len(seen),
+              "urlSuffix": SUFFIX, "scales": len(uses), "studies": len(seen),
               "download": {"sqlite": "data/scales/openscales.sqlite.gz", "jsonl": "data/scales/openscales.jsonl.gz"}}
     with open(os.path.join(out_dir, "scales.json"), "w", encoding="utf-8") as f:
         json.dump(config, f)
-    print(f"scales database: {len(rows)} scales of {len(seen)} studies; {size / 1e6:.1f} MB in {parts} chunks",
+    print(f"scales database: {len(uses)} scales ({len(rows)} with occasions apart) of {len(seen)} studies; {size / 1e6:.1f} MB in {parts} chunks",
           flush=True)
     return config

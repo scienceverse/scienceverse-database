@@ -672,7 +672,8 @@
       cfg = await getJSON("data/scales/scales.json");
       // a named instrument is one group (group_key: its code, else its name);
       // a set without a name is a group of its own
-      tot = (await scalesDb.query(`SELECT count(*) AS n, count(DISTINCT group_key) AS g,
+      // (a scale counts once per data file: its occasions in one file are one)
+      tot = (await scalesDb.query(`SELECT count(DISTINCT study || '|' || ifnull(data_file, '') || '|' || group_key) AS n, count(DISTINCT group_key) AS g,
         count(DISTINCT CASE WHEN name IS NOT NULL THEN group_key END) AS named FROM scales${where}`, args))[0];
       groups = await scalesDb.query(`SELECT group_key AS k, max(name) AS gname, count(DISTINCT study) AS ns
         FROM scales${where} GROUP BY group_key ORDER BY ns DESC, gname IS NULL, gname LIMIT ${S.limit}`, args);
@@ -703,6 +704,7 @@
     const cut = (t) => esc(t.length > 300 ? t.slice(0, 300) + " …" : t);
     $("results").innerHTML = '<div class="list">' + groups.map((g) => {
       const rs = byGroup[g.k] || [];
+      const nf = new Set(rs.map((r) => r.study + "|" + (r.data_file || ""))).size;
       const first = rs[0] || {};
       const title = g.gname ? esc(g.gname) : `<span class="muted">No name:</span> ${itemList(first.items, 6)}`;
       const labels = !g.gname && first.labels ? `<div class="ref-m">${cut(first.labels)}</div>` : "";
@@ -711,8 +713,8 @@
       const answers = withAnswers ? `<div class="ref-m">Answers: ${cut(withAnswers.answers)}</div>` : "";
       const table = `<div class="table-wrap"><table>${head}<tbody>${rs.map(row).join("")}</tbody></table></div>`;
       return `<div class="hit work"><div class="ref-t">${title}</div>
-        <div class="ref-m">${fmtInt(g.ns)} stud${g.ns === 1 ? "y" : "ies"}${rs.length > g.ns ? `, ${fmtInt(rs.length)} data files` : ""}</div>${labels}${answers}
-        ${rs.length <= 3 ? table : `<details class="ref-by"><summary>show the ${fmtInt(rs.length)} data files</summary>${table}</details>`}</div>`;
+        <div class="ref-m">${fmtInt(g.ns)} stud${g.ns === 1 ? "y" : "ies"}${nf > g.ns ? `, ${fmtInt(nf)} data files` : ""}</div>${labels}${answers}
+        ${rs.length <= 3 ? table : `<details class="ref-by"><summary>show the ${fmtInt(nf)} data file${nf === 1 ? "" : "s"}</summary>${table}</details>`}</div>`;
     }).join("") + "</div>" + moreButton(tot.g);
   }
 
