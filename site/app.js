@@ -695,7 +695,7 @@
     const row = (r) => {
       const c = crates[r.study];
       return `<tr><td><a href="#/s/${esc(c.id)}">${esc(c.t)}</a></td>
-        <td class="path">${esc(base(r.data_file || ""))}${r.osd_file ? ` <a href="${esc(r.osd_file)}" download title="its OpenScales file">.osd</a>` : ""}</td>
+        <td class="path">${r.occasion ? `<span class="muted">${esc(r.occasion)}</span> ` : ""}${esc(base(r.data_file || ""))}${r.osd_file ? ` <a href="${esc(r.osd_file)}" download title="its OpenScales file">.osd</a>` : ""}</td>
         <td class="n">${fmtInt(r.n_items)}</td><td>${itemList(r.items, 8)}</td><td class="n">${range(r.response_min, r.response_max)}</td>
         <td class="n">${r.alpha != null ? fmtNum(r.alpha) : ""}</td><td>${esc(r.scoring || "")}</td></tr>`;
     };
@@ -978,34 +978,48 @@
     if (!scs.length && !free.length) return "";
     const fname = (i) => (i != null && files[i] ? base(files[i].p) : "");
     const NS = { manuscript: "the paper", matched: "metacheck's list of instruments", dictionary: "metacheck's list of instruments",
-      task_matched: "metacheck's list of tasks", self_generated: "a language model", unnamed_block: "", codebook: "the codebook" };
+      task_matched: "metacheck's list of tasks", self_generated: "a language model", column_names: "its column names",
+      unnamed_block: "", codebook: "the codebook" };
     const ev = (e) => e.source === "score column"
       ? `stored score <span class="mono">${esc(e.column || "")}</span>: ${esc(e.text || "")}`
       : `<span class="mono">${esc(e.file || "")}${e.line ? ":" + esc(e.line) : ""}</span> ${esc(e.kind || "")}: <span class="mono">${esc(e.text || "")}</span>`;
-    const rowsHtml = scs.map((s) => {
+    // the occasions of one scale (the same items answered at W1, W2, ...),
+    // which share its .osd file, are one row
+    const units = [], unitOf = {};
+    scs.forEach((s) => {
+      if (s.oc && s.osd && unitOf[s.osd]) unitOf[s.osd].push(s);
+      else { const u = [s]; units.push(u); if (s.oc && s.osd) unitOf[s.osd] = u; }
+    });
+    const alphaOf = (r) => `${r.alpha != null ? fmtNum(r.alpha) : ""}${r.omegaTotal != null ? ` <span class="muted">ω ${fmtNum(r.omegaTotal)}</span>` : ""}${r.nComplete != null ? `<div class="muted" style="font-size:12px">N ${fmtInt(r.nComplete)}</div>` : ""}`;
+    const rowsHtml = units.map((u) => {
+      const s = u[0], many = u.length > 1;
       const r = s.rel || {}, resp = s.resp || {};
       const name = (s.name ? `${esc(s.name)}${NS[s.ns] ? `<div class="muted" style="font-size:12px">named from ${esc(NS[s.ns])}${s.conf ? ` (${esc(s.conf)} confidence)` : ""}</div>` : ""}` : '<span class="muted">no name</span>')
         // its definition in the OpenScales format (build_index.py copy_osd())
+        + (many ? `<div class="muted" style="font-size:12px">measured ${fmtInt(u.length)} times: ${u.map((x) => esc(x.oc)).join(", ")}</div>`
+          : s.oc ? `<div class="muted" style="font-size:12px">measured at ${esc(s.oc)}</div>` : "")
         + (s.osd ? `<div style="font-size:12px"><a href="${esc(s.osd)}" download>OpenScales file (.osd)</a></div>` : "");
       const irr = s.irr ? Object.entries(s.irr).map(([k, x]) => `<span class="v">${esc(fmtNum(x))}</span><span class="mono">${esc(k)}</span>`).join("") : "";
       // the items' wording, from the scale's OpenScales record (build_index.py copy_osd())
       const wd = s.wd && (s.items || []).some((it) => s.wd[it]) ? s.wd : null;
-      const more = (s.ev || []).length || irr || s.by || wd ? `<details><summary>${wd ? "wording and details" : "details"}</summary>
+      const more = (s.ev || []).length || irr || s.by || wd || many ? `<details><summary>${wd ? "wording and details" : "details"}</summary>
+        ${many ? `<div><b>Columns at each occasion</b><ul>${u.map((x) => `<li>${esc(x.oc)}: <span class="mono">${esc((x.items || []).join(", "))}</span></li>`).join("")}</ul></div>` : ""}
         ${wd ? `<div><b>Wording</b><ul>${s.items.filter((it) => wd[it]).map((it) => `<li><span class="mono">${esc(it)}</span> ${esc(wd[it])}</li>`).join("")}</ul></div>` : ""}
         ${(s.ev || []).length ? `<div><b>Scored as one in</b><ul>${s.ev.map((e) => `<li>${ev(e)}</li>`).join("")}</ul></div>` : ""}
         ${irr ? `<div><b>Each item's correlation with the rest</b><div class="codes">${irr}</div></div>` : ""}
         ${s.by ? `<div class="muted">Proposed by: ${esc(s.by)}${s.p != null ? `; probability that it is a scale ${fmtNum(s.p)}` : ""}</div>` : ""}
         </details>` : "";
-      return `<tr><td>${name}</td><td class="path">${esc(fname(s.file))}</td><td class="n">${fmtInt(s.k)}${s.refk && s.refk !== s.k ? ` <span class="muted">(${fmtInt(s.refk)} published)</span>` : ""}</td>
+      const fnames = [...new Set(u.map((x) => fname(x.file)))];
+      return `<tr><td>${name}</td><td class="path">${fnames.map(esc).join("<br>")}</td><td class="n">${fmtInt(s.k)}${s.refk && s.refk !== s.k ? ` <span class="muted">(${fmtInt(s.refk)} published)</span>` : ""}</td>
         <td><span class="mono">${esc((s.items || []).join(", "))}</span>${more}</td>
         <td class="n">${range(resp.min, resp.max)}${(s.ans || []).length ? `<div class="muted" style="font-size:12px;text-align:left">${s.ans.map(([v, t]) => `${esc(fmtNum(v))} = ${esc(t)}`).join("<br>")}</div>` : ""}</td>
-        <td class="n">${r.alpha != null ? fmtNum(r.alpha) : ""}${r.omegaTotal != null ? ` <span class="muted">ω ${fmtNum(r.omegaTotal)}</span>` : ""}${r.nComplete != null ? `<div class="muted" style="font-size:12px">N ${fmtInt(r.nComplete)}</div>` : ""}</td>
+        <td class="n">${many ? u.map((x) => `<div><span class="muted">${esc(x.oc)}</span> ${alphaOf(x.rel || {})}</div>`).join("") : alphaOf(r)}</td>
         <td>${(s.rev || []).length ? `<span class="mono">${esc(s.rev.join(", "))}</span>` : ""}</td>
         <td>${esc(s.sc || "")}</td></tr>`;
     }).join("");
     const byFile = {};
     free.forEach((v) => { const f = fname(v.file); (byFile[f] = byFile[f] || []).push(v.name); });
-    return `<section><h2>Scales <span class="muted">(${fmtInt(scs.length)})</span></h2>
+    return `<section><h2>Scales <span class="muted">(${fmtInt(units.length)})</span></h2>
       ${scs.length ? `<div class="table-wrap"><table><thead><tr><th>Scale</th><th>File</th><th>Items</th><th>Item names</th><th>Answers</th><th>α</th><th>Reversed</th><th>Scored as</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>` : '<p class="muted">No scale was found in the data files.</p>'}
       ${free.length ? `<h4>Rating columns in no scale <span class="muted">(${fmtInt(free.length)})</span></h4><dl class="kv">${Object.entries(byFile).map(([f, ns]) => `<dt class="path">${esc(f)}</dt><dd><span class="mono">${esc(ns.join(", "))}</span></dd>`).join("")}</dl>` : ""}
     </section>`;

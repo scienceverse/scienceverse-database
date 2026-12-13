@@ -119,7 +119,7 @@ def scale_fields(d, s):
             "omega_total": rel.get("omegaTotal"), "n_complete": rel.get("nComplete"),
             "reversed_items": texts(s.get("rev")), "scoring": s.get("sc"),
             "selection_probability": s.get("p"),
-            "osd_file": s.get("osd")}
+            "osd_file": s.get("osd"), "occasion": one(s.get("oc"))}
 
 
 def scale_labels(d, k):
@@ -146,7 +146,7 @@ def build(rows, out_dir):
           n_items INTEGER, items TEXT, labels TEXT, answers TEXT, response_min REAL,
           response_max REAL, response_points INTEGER, alpha REAL, omega_total REAL,
           n_complete INTEGER, reversed_items TEXT, scoring TEXT,
-          selection_probability REAL, osd_file TEXT, group_key TEXT);
+          selection_probability REAL, osd_file TEXT, group_key TEXT, occasion TEXT);
         CREATE TABLE items (scale_id INTEGER, position INTEGER, item TEXT, text TEXT, reversed INTEGER);
         CREATE TABLE answer_options (scale_id INTEGER, value REAL, label TEXT);
     """)
@@ -166,14 +166,17 @@ def build(rows, out_dir):
         answers = osd_answers(rec)
         wording = osd_items(rec)
         answers_text = "; ".join(f"{number(v)} = {t}" for v, t in answers)
-        group = ("n:" + (x["code"] or x["name"].lower())) if x["name"] else f"u:{scale_id}"
-        con.execute("INSERT INTO scales VALUES (" + ", ".join("?" * 24) + ")",
+        # a named instrument is one group; a set without a name is one group
+        # in its study with its occasions and its other files (one .osd file)
+        group = ("n:" + (x["code"] or x["name"].lower())) if x["name"] else \
+            (f"o:{study}:{x['osd_file']}" if x["osd_file"] else f"u:{scale_id}")
+        con.execute("INSERT INTO scales VALUES (" + ", ".join("?" * 25) + ")",
                     (scale_id, study, d.get("id"), d.get("src"), x["data_file"], x["name"], x["code"],
                      x["name_source"], x["name_confidence"], x["n_items"], " ".join(x["items"]),
                      " | ".join(t for t in labels if t)[:2000] or None, answers_text or None,
                      x["response_min"], x["response_max"], x["response_points"], x["alpha"],
                      x["omega_total"], x["n_complete"], "; ".join(x["reversed_items"]) or None,
-                     x["scoring"], x["selection_probability"], x["osd_file"], group))
+                     x["scoring"], x["selection_probability"], x["osd_file"], group, x["occasion"]))
         rev = set(x["reversed_items"])
         con.executemany("INSERT INTO items VALUES (?, ?, ?, ?, ?)",
                         [(scale_id, n, it, wording.get(it), int(it in rev)) for n, it in enumerate(x["items"], 1)])

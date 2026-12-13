@@ -592,6 +592,9 @@ def read_crate(path, local_file, code_file=None):
             # its OpenScales definition, by its path in the crate (build() puts
             # the site's address of the file in its place)
             "osd": (ref_ids(e.get("subjectOf")) or [None])[0],
+            # the occasion (W1, T0, pre) when the scale was answered more than
+            # once; the occasions of one scale share its .osd file
+            "oc": e.get("metacheck:occasion"),
         }.items() if v is not None}))
 
     # how the study was run, as the crate gives it (mostly "unknown")
