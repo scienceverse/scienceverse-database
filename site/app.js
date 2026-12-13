@@ -249,7 +249,7 @@
         <h3>${esc(c.t)}</h3>
         ${c.a && c.a.length ? `<div class="who">${esc(c.a.slice(0, 8).join(", "))}${c.a.length > 8 ? ", …" : ""}</div>` : ""}
         <div class="meta"><span class="chip src">${esc(meta.labels[c.src] || c.src)} ${esc(c.key)}</span>
-          <span>${fmtInt(c.nf)} files</span>${c.ns ? `<span>${fmtInt(c.ns)} not stored</span>` : ""}
+          <span>${fmtInt(c.nf)} files</span>${c.nd ? `<span>${fmtInt(c.nd)} not downloaded</span>` : ""}${c.ns ? `<span>${fmtInt(c.ns)} not stored</span>` : ""}
           <span>${fmtInt(c.nt)} data tables</span><span>${fmtInt(c.nv)} variables</span>
           ${c.N != null ? `<span>largest table ${fmtInt(c.N)} rows</span>` : ""}
           ${c.cov != null ? `<span>${c.cov}% labelled</span>` : ""}
@@ -436,17 +436,24 @@
   const openCodeDb = () => codeDb.open();
   const codeQuery = (sql, args) => codeDb.query(sql, args);
 
-  // the search as FTS5 reads it: each word or "phrase" quoted, a word's own
-  // * kept as a prefix search; AND, OR and NOT are passed on as they are
+  // the search as FTS5 reads it: each word or "phrase" quoted (a phrase
+  // without its closing quotation mark runs to the end), a word's own * kept
+  // as a prefix search; AND, OR and NOT are passed on between two words, and
+  // elsewhere searched for as words, where FTS5 would refuse them
   function ftsQuery(q) {
-    const parts = q.match(/"[^"]*"|\S+/g) || [];
-    return parts.map((p) => {
-      if (/^(AND|OR|NOT)$/.test(p)) return p;
-      if (p.startsWith('"')) return '"' + p.slice(1, -1).replace(/"/g, '""') + '"';
+    const quote = (w) => '"' + w.replace(/"/g, '""') + '"';
+    const parts = (q.match(/"[^"]*("|$)|\S+/g) || []).map((p) => {
+      if (/^(AND|OR|NOT)$/.test(p)) return { op: p };
+      if (p.startsWith('"')) {
+        const w = p.slice(1, p.length > 1 && p.endsWith('"') ? -1 : undefined).trim();
+        return w ? { term: quote(w) } : null;
+      }
       const star = p.endsWith("*");
       const w = star ? p.slice(0, -1) : p;
-      return w ? '"' + w.replace(/"/g, '""') + '"' + (star ? "*" : "") : "";
-    }).filter(Boolean).join(" ");
+      return w ? { term: quote(w) + (star ? "*" : "") } : null;
+    }).filter(Boolean);
+    return parts.map((t, i) => t.term
+      || (i > 0 && parts[i - 1].term && parts[i + 1] && parts[i + 1].term ? t.op : quote(t.op))).join(" ");
   }
 
   // a zstd-compressed JSON file of the index (build_index.py write_detail)
@@ -847,6 +854,8 @@
       return true;
     };
     const notStored = files.filter((f) => f.st === false).length;
+    // files the repository lists that were not downloaded (build_index.py "dl")
+    const notDownloaded = files.filter((f) => f.dl === false).length;
     const link = sourceLink(d.src, d.key);
     const authors = (d.authors || []).map((a) => a.orcid ? `<a href="${esc(a.orcid)}">${esc(a.name)}</a>` : esc(a.name)).join(", ");
     const fact = (k, v) => `<div class="fact"><b>${k}</b><span>${v}</span></div>`;
@@ -864,7 +873,7 @@
         <h1>${esc(d.title)}</h1>
         ${authors ? `<div class="muted">${authors}</div>` : ""}</div>
       <div class="facts">
-        ${fact("Files", fmtInt(files.length) + (notStored ? ` <span class="muted">· ${fmtInt(notStored)} not stored</span>` : ""))}
+        ${fact("Files", fmtInt(files.length) + (notDownloaded ? ` <span class="muted">· ${fmtInt(notDownloaded)} not downloaded</span>` : "") + (notStored ? ` <span class="muted">· ${fmtInt(notStored)} not stored</span>` : ""))}
         ${fact("Data tables", fmtInt(files.filter((f) => f.v).length))}
         ${fact("Variables", fmtInt(total))}
         ${fact("Licence", d.licence ? unknown(d.licence) : "–")}
@@ -881,7 +890,7 @@
       <section><h2>Files</h2><div class="table-wrap"><table><thead><tr><th>Path</th><th>Kind</th><th>Size</th><th>Rows</th><th>Variables</th>${anyKind ? "<th>Each row is</th>" : ""}<th>Get the file</th><th>In the archive</th></tr></thead><tbody>
         ${files.map((f) => `<tr><td class="path">${esc(f.p)}</td><td>${esc(f.k || "")}</td><td class="n">${fmtSize(f.s)}</td>
           <td class="n">${f.n != null ? fmtInt(f.n) : ""}</td><td class="n">${f.v ? fmtInt(f.v) : ""}</td>${anyKind ? `<td>${rowOf(f)}</td>` : ""}<td>${getFile(f, d.url)}</td>
-          <td>${f.st === true ? '<span class="chip">stored</span>' : f.st === false ? `<span class="chip warn">not stored</span> <span class="muted">${esc(f.r || "")}</span>` : ""}</td></tr>`).join("")}
+          <td>${f.dl === false ? `<span class="chip warn">not downloaded</span> <span class="muted">${esc(f.dr || "")}</span>` : f.st === true ? '<span class="chip">stored</span>' : f.st === false ? `<span class="chip warn">not stored</span> <span class="muted">${esc(f.r || "")}</span>` : ""}</td></tr>`).join("")}
       </tbody></table></div></section>
       ${codeSection(d.code)}
       ${d.nrefs ? `<section id="cv-refs"><h2>References <span class="muted">(${fmtInt(d.nrefs)})</span></h2><p class="muted">Loading …</p></section>` : ""}
@@ -981,14 +990,17 @@
         // its definition in the OpenScales format (build_index.py copy_osd())
         + (s.osd ? `<div style="font-size:12px"><a href="${esc(s.osd)}" download>OpenScales file (.osd)</a></div>` : "");
       const irr = s.irr ? Object.entries(s.irr).map(([k, x]) => `<span class="v">${esc(fmtNum(x))}</span><span class="mono">${esc(k)}</span>`).join("") : "";
-      const more = (s.ev || []).length || irr || s.by ? `<details><summary>details</summary>
+      // the items' wording, from the scale's OpenScales record (build_index.py copy_osd())
+      const wd = s.wd && (s.items || []).some((it) => s.wd[it]) ? s.wd : null;
+      const more = (s.ev || []).length || irr || s.by || wd ? `<details><summary>${wd ? "wording and details" : "details"}</summary>
+        ${wd ? `<div><b>Wording</b><ul>${s.items.filter((it) => wd[it]).map((it) => `<li><span class="mono">${esc(it)}</span> ${esc(wd[it])}</li>`).join("")}</ul></div>` : ""}
         ${(s.ev || []).length ? `<div><b>Scored as one in</b><ul>${s.ev.map((e) => `<li>${ev(e)}</li>`).join("")}</ul></div>` : ""}
         ${irr ? `<div><b>Each item's correlation with the rest</b><div class="codes">${irr}</div></div>` : ""}
         ${s.by ? `<div class="muted">Proposed by: ${esc(s.by)}${s.p != null ? `; probability that it is a scale ${fmtNum(s.p)}` : ""}</div>` : ""}
         </details>` : "";
       return `<tr><td>${name}</td><td class="path">${esc(fname(s.file))}</td><td class="n">${fmtInt(s.k)}${s.refk && s.refk !== s.k ? ` <span class="muted">(${fmtInt(s.refk)} published)</span>` : ""}</td>
         <td><span class="mono">${esc((s.items || []).join(", "))}</span>${more}</td>
-        <td class="n">${range(resp.min, resp.max)}</td>
+        <td class="n">${range(resp.min, resp.max)}${(s.ans || []).length ? `<div class="muted" style="font-size:12px;text-align:left">${s.ans.map(([v, t]) => `${esc(fmtNum(v))} = ${esc(t)}`).join("<br>")}</div>` : ""}</td>
         <td class="n">${r.alpha != null ? fmtNum(r.alpha) : ""}${r.omegaTotal != null ? ` <span class="muted">ω ${fmtNum(r.omegaTotal)}</span>` : ""}${r.nComplete != null ? `<div class="muted" style="font-size:12px">N ${fmtInt(r.nComplete)}</div>` : ""}</td>
         <td>${(s.rev || []).length ? `<span class="mono">${esc(s.rev.join(", "))}</span>` : ""}</td>
         <td>${esc(g.scoring && g.scoring !== "unknown" ? g.scoring : "")}</td>

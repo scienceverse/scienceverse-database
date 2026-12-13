@@ -47,9 +47,10 @@ Everything is stored in the pCloud folder `Applications/metacheck`. With pCloud'
 | Folder | What it holds | Written by |
 |---|---|---|
 | `metacheck_downloads/<site>/<id>/files.zip` | the files the checks of a report site downloaded for preprint `<id>` (`downloaded/` has one folder per repository, `run/` is where its code was run) | the report site's nightly run |
-| `metacheck_downloads/<site>/<id>/ro-crate-metadata.json` | the RO-Crate of the preprint, with its references | `scripts/make_preprint_crates.R` |
+| `metacheck_downloads/<site>/<id>/ro-crate-metadata.json` | the RO-Crate of the preprint, with its references | the report site's nightly run (made by the SURF server, from metacheck 0.6.0.1), or `scripts/make_preprint_crates.R` |
 | `metacheck_downloads/<site>/<id>/code.jsonl.gz` | a copy of its code files, for the code search | `scripts/extract_code.py` |
-| `metacheck_downloads/<site>/<id>/openscales/<code>/<code>.osd` | each scale metacheck found in the data, in the [OpenScales](https://github.com/stmueller/OpenScales) format (OSD 1.1.0); the RO-Crate lists these files and each scale points to its own | `scripts/make_preprint_crates.R` (metacheck 0.5.2.39 and later) |
+| `metacheck_downloads/<site>/<id>/openscales/<code>/<code>.osd` | each scale metacheck found in the data, in the [OpenScales](https://github.com/stmueller/OpenScales) format (OSD 1.1.0); the RO-Crate lists these files and each scale points to its own | with the RO-Crate (metacheck 0.5.2.39 and later) |
+| `metacheck_downloads/<site>/<id>/parts.rds` | what the RO-Crate was written from, so that it can be written again without the files (metacheck 0.6.0.1 and later) | with the RO-Crate |
 | `rocrates/researchbox/<id>/ro-crate-metadata.json` | the RO-Crate of a ResearchBox box | `code/09_remake_crates.R` in researchbox_archive |
 | `rocrates/researchbox/<id>/code.jsonl.gz` | a copy of its code files | `scripts/extract_code.py` |
 

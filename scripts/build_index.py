@@ -38,6 +38,7 @@ import argparse
 import concurrent.futures
 import datetime
 import gzip
+import http.client
 import json
 import os
 import re
@@ -93,7 +94,8 @@ def pcloud_call(method, params, tries=4):
             if res.get("result") != 0:
                 raise RuntimeError(f"{method}: pCloud answered {res.get('result')} {res.get('error')}")
             return res
-        except (OSError, ValueError) as e:
+        # (http.client's errors, such as an answer cut off part-way, are not OSErrors)
+        except (OSError, ValueError, http.client.HTTPException) as e:
             if k == tries - 1:
                 raise RuntimeError(f"{method}: {e}") from None
             time.sleep(2 ** k)
@@ -104,9 +106,14 @@ def pcloud_crates(root):
     code is (fileid, hash) of the code.jsonl.gz beside it, or None, and osd
     lists (path from the crate's folder, fileid, hash) of each .osd file in the
     openscales folder beside it."""
+    # A folder pCloud does not have (2005) has no crates. Any other failure
+    # stops the build: going on would publish the site without that folder's
+    # studies and empty their files from the cache.
     try:
         meta = pcloud_call("listfolder", {"path": root, "recursive": 1})["metadata"]
     except RuntimeError as e:
+        if "answered 2005 " not in str(e):
+            raise
         print(f"{root}: {e}", file=sys.stderr)
         return []
     out = []
@@ -135,11 +142,20 @@ def pcloud_crates(root):
     return out
 
 
-def pcloud_read(fileid):
-    link = pcloud_call("getfilelink", {"fileid": fileid})
-    req = urllib.request.Request(f"https://{link['hosts'][0]}{link['path']}", headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=300) as r:
-        return r.read()
+def pcloud_read(fileid, tries=3):
+    # a download cut off part-way (http.client.IncompleteRead, which is not an
+    # OSError) is tried again, then raised as a RuntimeError, which the callers
+    # catch, so that one file cannot stop the build
+    for k in range(tries):
+        try:
+            link = pcloud_call("getfilelink", {"fileid": fileid})
+            req = urllib.request.Request(f"https://{link['hosts'][0]}{link['path']}", headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=300) as r:
+                return r.read()
+        except (OSError, http.client.HTTPException) as e:
+            if k == tries - 1:
+                raise RuntimeError(f"download of {fileid}: {e!r}") from None
+            time.sleep(2 ** k)
 
 
 def remote_crates(roots, cache):
@@ -167,8 +183,9 @@ def remote_crates(roots, cache):
             return cached
         data = pcloud_read(fileid)
         check(data)
-        with open(cached, "wb") as f:
+        with open(cached + ".part", "wb") as f:
             f.write(data)
+        os.replace(cached + ".part", cached)
         fetched += 1
         return cached
 
@@ -452,6 +469,10 @@ def read_crate(path, local_file, code_file=None):
             "au": e.get("metacheck:archiveUrl"),
             "st": e.get("metacheck:stored"),
             "r": e.get("metacheck:notStoredReason"),
+            # a file the repository lists that was not downloaded (metacheck
+            # 0.6.0.1): described from the list only, without a hash
+            "dl": False if e.get("metacheck:downloaded") is False else None,
+            "dr": e.get("metacheck:notDownloadedReason"),
             "n": num(e.get("caseQuantity")),
             "v": num(e.get("metacheck:variableCount")),
             # what a row of the table is (metacheck 0.5.2): the kind of table,
@@ -600,6 +621,7 @@ def read_crate(path, local_file, code_file=None):
         "doi": doi, "kw": kw or None, "d": root.get("datePublished"), "lic": lic,
         "nf": len(files),
         "ns": sum(1 for x in files if x.get("st") is False),
+        "nd": sum(1 for x in files if x.get("dl") is False) or None,
         "nt": sum(1 for x in files if x.get("v")),
         "nv": len(variables),
         "kd": kinds,
@@ -730,8 +752,10 @@ def copy_osd(out, sid, detail, osd):
     """Writes the OpenScales definition of each scale of study `sid` that has
     one in `osd` ({path in the crate: local file}) to data/osd/<sid>/<code>.osd,
     without spacing, and gives the scale the site's address of it ("osd"); a
-    scale whose file is missing gets none. Returns the records read, by the
-    scale's place in the study's scales."""
+    scale whose file is missing gets none. The labels of its answers ("ans",
+    [[value, label], ...]) and the wording of its items ("wd", {item: text})
+    go into the study's page. Returns the records read, by the scale's place
+    in the study's scales."""
     recs = {}
     for k, s in enumerate(detail.get("scales") or []):
         rel = s.pop("osd", None)
@@ -748,6 +772,12 @@ def copy_osd(out, sid, detail, osd):
         with open(os.path.join(out, "osd", sid, name), "w", encoding="utf-8") as f:
             json.dump(rec, f, ensure_ascii=False, separators=(",", ":"))
         s["osd"] = f"data/osd/{urllib.parse.quote(sid)}/{urllib.parse.quote(name)}"
+        ans = build_scales_db.osd_answers(rec)
+        if ans:
+            s["ans"] = [[build_scales_db.number(v), t] for v, t in ans]
+        wd = build_scales_db.osd_items(rec)
+        if wd:
+            s["wd"] = wd
         recs[k] = rec
     return recs
 

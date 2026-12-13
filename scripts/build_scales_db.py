@@ -57,10 +57,17 @@ PAGE = 1024
 SUFFIX = ".png"
 
 
+def texts(xs):
+    """A list of names or labels as text: a null left out, a number written
+    as text (a crate or record written by hand may hold either)."""
+    return [x if isinstance(x, str) else json.dumps(number(x)) for x in xs or [] if x is not None]
+
+
 def osd_answers(rec):
     """The labelled answer options of an OpenScales record, as (value, label),
     lowest first: likert_options' labels are translation keys (null: a point
-    shown by its number only)."""
+    shown by its number only; a key without a text in the record is left
+    out)."""
     if not isinstance(rec, dict):
         return []
     lik = (rec.get("definition") or {}).get("likert_options") or {}
@@ -68,16 +75,28 @@ def osd_answers(rec):
     lo = lik.get("min")
     if not isinstance(lo, (int, float)) or isinstance(lo, bool):
         return []
-    return [(lo + n, text.get(key, key)) for n, key in enumerate(lik.get("labels") or []) if isinstance(key, str)]
+    return [(lo + n, text[key]) for n, key in enumerate(lik.get("labels") or [])
+            if isinstance(key, str) and isinstance(text.get(key), str) and text[key]]
 
 
 def osd_items(rec):
-    """The items of an OpenScales record as {id: text}."""
+    """The wording of the items of an OpenScales record as {id: text}. An item
+    whose text metacheck took from its column name, having no wording
+    (_metacheck.item_text_from_column_name), is left out, as is a text that
+    is the item's id."""
     if not isinstance(rec, dict):
         return {}
     text = ((rec.get("translations") or {}).get("default")) or {}
-    return {it.get("id"): text.get(it.get("text_key")) for it in (rec.get("definition") or {}).get("items") or []
-            if isinstance(it, dict) and it.get("text_key")}
+    named = (rec.get("_metacheck") or {}).get("item_text_from_column_name") or []
+    named = set(named if isinstance(named, list) else [named])
+    out = {}
+    for it in (rec.get("definition") or {}).get("items") or []:
+        if not isinstance(it, dict) or not isinstance(it.get("id"), str) or not isinstance(it.get("text_key"), str):
+            continue
+        t = text.get(it["text_key"])
+        if isinstance(t, str) and t.strip() and t != it["id"] and it["id"] not in named:
+            out[it["id"]] = t
+    return out
 
 
 def number(x):
@@ -91,13 +110,14 @@ def scale_fields(d, s):
     files = d.get("files") or []
     fi = s.get("file")
     rel, resp, grim = s.get("rel") or {}, s.get("resp") or {}, s.get("grim") or {}
-    return {"data_file": files[fi]["p"] if fi is not None and fi < len(files) else None,
-            "name": s.get("name"), "code": s.get("code"), "name_source": s.get("ns"),
-            "name_confidence": s.get("conf"), "n_items": s.get("k"), "items": s.get("items") or [],
+    one = lambda x: (texts([x]) or [None])[0]
+    return {"data_file": files[fi].get("p") if isinstance(fi, int) and 0 <= fi < len(files) else None,
+            "name": one(s.get("name")), "code": one(s.get("code")), "name_source": s.get("ns"),
+            "name_confidence": s.get("conf"), "n_items": s.get("k"), "items": texts(s.get("items")),
             "response_min": resp.get("min"), "response_max": resp.get("max"),
             "response_points": resp.get("points"), "alpha": rel.get("alpha"),
             "omega_total": rel.get("omegaTotal"), "n_complete": rel.get("nComplete"),
-            "reversed_items": s.get("rev") or [], "scoring": grim.get("scoring"),
+            "reversed_items": texts(s.get("rev")), "scoring": grim.get("scoring"),
             "grim_testable": grim.get("testable"), "selection_probability": s.get("p"),
             "osd_file": s.get("osd")}
 
@@ -105,7 +125,8 @@ def scale_fields(d, s):
 def scale_labels(d, k):
     """The labels (else questions) of the items of the study's k-th scale, from
     its variables."""
-    return [v.get("label") or v.get("question") or "" for v in d.get("variables") or [] if v.get("sc") == k]
+    return [(texts([v.get("label") or v.get("question")]) or [""])[0]
+            for v in d.get("variables") or [] if v.get("sc") == k]
 
 
 def build(rows, out_dir):
@@ -166,7 +187,10 @@ def build(rows, out_dir):
                 "doi": d.get("doi"), "url": d.get("url"), **x, "osd": rec}
         jsonl.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
     jsonl.close()
-    con.execute("CREATE INDEX scales_group ON scales (group_key)")
+    # what the Scales tab counts and groups by, and filters on (app.js
+    # renderScales), in one index, so that its first view reads the index and
+    # not every row with its long labels
+    con.execute("CREATE INDEX scales_group ON scales (group_key, name, study, src, grim_testable)")
     con.execute("CREATE INDEX scales_study ON scales (study)")
     con.execute("CREATE INDEX items_scale ON items (scale_id)")
     con.execute("CREATE INDEX answers_scale ON answer_options (scale_id)")

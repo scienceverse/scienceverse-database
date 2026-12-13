@@ -34,6 +34,25 @@
 # details hold the paper's full text (preprint_papers.py --full-text), the
 # paper is given with it, so metacheck can, for one, name the scales in the
 # data from it.
+#
+# The parts a crate is written from (what each of metacheck's checks found,
+# the list of files with their hashes, and what was given: paper, list of
+# files, licences) are kept next to it as parts.rds, with metacheck 0.6.0.1
+# or later; the report sites' server writes the same file when it checks a
+# preprint. A preprint that has one is not checked again when its checks were
+# made with a metacheck that is new enough: its crate is written again from
+# the parts alone, in under a second and without its files.zip. What is new
+# enough is CRATE_CHECKS_SINCE, a metacheck version: set it to the last
+# version that changed what the checks find (the files, the variables, the
+# scales). Without it, it is the version in use, so every preprint is checked
+# again after any change of version, as before. CRATE_CHECKS_SINCE can also
+# be a day or a time ("2026-12-14", "2026-12-14 09:30"), for a change to the
+# checks under an unchanged version number: the checks made at or after it
+# are new enough (each part records when it was made), and a preprint the log
+# has as written before it is done again. In a crate written again from
+# its parts, the licences are given anew; CRATE_GIVE names what else is
+# (say "licence,paper,listing"; by default "licence"), and whatever the parts
+# lack is given in any case.
 
 a <- commandArgs(TRUE)
 lib <- a[1]; papers_dir <- a[2]; root <- a[3]; log_path <- a[4]
@@ -52,6 +71,39 @@ stated <- if (is.data.frame(lic_table))
   with(lic_table[lic_table$status == "ok", ], stats::setNames(licence, repo_url)) else character(0)
 takes_licence <- "licence" %in% names(formals(repo_file_metadata))
 if (!takes_licence) message("metacheck ", version, " cannot take the licences (0.5.2.28 or later can)")
+takes_parts <- "parts" %in% names(formals(repo_file_metadata))
+# a metacheck version, or a day or a time (see above)
+since <- Sys.getenv("CRATE_CHECKS_SINCE", version)
+since_time <- if (grepl("^[0-9]{4}-[0-9]{2}-[0-9]{2}", since)) as.POSIXct(sub("T", " ", since)) else NULL
+if (!is.null(since_time) && is.na(since_time)) stop("CRATE_CHECKS_SINCE is not a version, a day or a time: ", since)
+checks_since <- if (is.null(since_time)) package_version(since)
+# when a part was made, as metacheck writes it ("2026-12-13T14:05:11+0100")
+made_at <- function(x) as.POSIXct(as.character(x %||% NA), format = "%Y-%m-%dT%H:%M:%S%z")
+give <- trimws(strsplit(Sys.getenv("CRATE_GIVE", "licence"), ",")[[1]])
+# the parts a preprint's crate was written from: those of a trial version
+# (CRATE_OUT) first; NULL without a file that can be read
+read_parts <- function(id) {
+  for (f in unique(file.path(c(out_root, root), id, "parts.rds"))) {
+    p <- if (file.exists(f)) tryCatch(readRDS(f), error = function(e) NULL)
+    if (is.list(p$parts)) return(list(path = f, parts = p$parts))
+  }
+  NULL
+}
+# whether the three checks' parts were all made with a metacheck that is new
+# enough, and none of them failed (metacheck notes a failed check, from
+# 0.6.0.1): a failed check is run again on the files
+checks_current <- function(parts) {
+  checks <- c("repo_check", "data_check", "codebook_check")
+  v <- lapply(checks, function(k) parts[[k]]$metacheck)
+  failed <- vapply(checks, function(k)
+    any(vapply(parts[[k]]$value %||% list(), function(x) isTRUE(x$failed), logical(1))), logical(1))
+  new_enough <- if (is.null(since_time)) {
+    all(vapply(v, function(x) package_version(x) >= checks_since, logical(1)))
+  } else {
+    all(vapply(checks, function(k) isTRUE(made_at(parts[[k]]$made) >= since_time), logical(1)))
+  }
+  all(lengths(v) == 1) && new_enough && !any(failed)
+}
 urls_of <- function(p) unique(vapply(p$files %||% list(), function(x) x$repo_url %||% NA_character_, ""))
 licences_of <- function(p) {
   urls <- urls_of(p)
@@ -148,8 +200,11 @@ zip_list_retry <- function(zipf, waits = c(30, 120)) {
 
 log_cols <- c("id","status", "files", "variables", "seconds", "metacheck", "when", "error")
 done <- if (file.exists(log_path)) utils::read.csv(log_path, colClasses = "character") else NULL
-already <- if (is.data.frame(done)) done$id[done$status %in% c("written", "no repository files", "no files.zip") &
-                                              done$metacheck == version] else character(0)
+already <- if (is.data.frame(done)) done$id[done$status %in% c("written", "written from parts", "no repository files", "no files.zip") &
+                                              done$metacheck == version &
+                                              (if (is.null(since_time)) TRUE else
+                                                !is.na(as.POSIXct(done$when)) & as.POSIXct(done$when) >= since_time)] else
+  character(0)
 write_log <- function(row) {
   # (by name: row[log_cols] named a field the row lacks NA, and the header,
   # written from the first row, then had columns "NA.", "NA..1", ...)
@@ -166,7 +221,8 @@ ids <- ids[(seq_along(ids) - 1L) %% workers == worker - 1L]
 cat(sprintf("metacheck %s: %d preprints to do (worker %d of %d)\n", version, length(ids), worker, workers))
 
 for (id in ids) {
-  if (licence_pending(paper_details(id))) {
+  # (a details file that cannot be read is logged as the preprint's error below)
+  if (tryCatch(licence_pending(paper_details(id)), error = function(e) FALSE)) {
     cat(sprintf("%s waits: the licence of a repository is not looked up yet\n", id))
     next
   }
@@ -174,8 +230,45 @@ for (id in ids) {
   row <- list(id = id, metacheck = version, when = format(Sys.time(), "%Y-%m-%d %H:%M:%S"))
   zipf <- file.path(root, id, "files.zip")
   tmp <- tempfile("crate_"); dir.create(tmp)
+  # the crate metacheck wrote in `out`, put in the preprint's folder with its
+  # scales' files and its parts; what it describes, for the log
+  store <- function(path, out, status) {
+    g <- jsonlite::fromJSON(path, simplifyVector = FALSE)[["@graph"]]
+    ty <- vapply(g, function(e) paste(unlist(e[["@type"]]), collapse = "+"), "")
+    dest <- file.path(out_root, id, "ro-crate-metadata.json")
+    dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
+    if (!file.copy(path, dest, overwrite = TRUE)) stop("could not write ", dest)
+    # each scale's OpenScales definition (openscales/<code>/<code>.osd, from
+    # metacheck 0.5.2.39), which the crate lists as its files; those of an
+    # earlier run of this preprint go, as the crate no longer lists them
+    osd_dest <- file.path(out_root, id, "openscales")
+    unlink(osd_dest, recursive = TRUE)
+    if (dir.exists(file.path(out, "openscales")) &&
+        !all(file.copy(file.path(out, "openscales"), dirname(dest), recursive = TRUE, overwrite = TRUE)))
+      stop("could not write ", osd_dest)
+    if (file.exists(file.path(out, "parts.rds")) &&
+        !file.copy(file.path(out, "parts.rds"), file.path(dirname(dest), "parts.rds"), overwrite = TRUE))
+      stop("could not write the parts of ", id)
+    id_of <- vapply(g, function(e) as.character(e[["@id"]] %||% ""), "")
+    list(status = status, files = sum(grepl("File", ty) & !startsWith(id_of, "openscales/")),
+         variables = sum(ty == "PropertyValue"))
+  }
   res <- tryCatch({
-    if (!file.exists(zipf)) {
+    out <- file.path(tmp, "out")
+    dir.create(out)
+    had <- if (takes_parts) read_parts(id)
+    # the parts go with the crate: metacheck keeps those it does not make itself
+    if (!is.null(had) && !file.copy(had$path, file.path(out, "parts.rds"))) had <- NULL
+    if (!is.null(had) && checks_current(had$parts)) {
+      # the checks are new enough: the crate again from its parts, without the files
+      details <- paper_details(id)
+      lacks <- function(k) is.null(had$parts[[k]]$value)
+      meta_args <- list(output_dir = out, parts = file.path(out, "parts.rds"), checks = FALSE, quiet = TRUE)
+      if ("paper" %in% give || lacks("paper")) meta_args$paper <- as_paper(id, details)
+      if ("listing" %in% give || lacks("listing")) meta_args$listing <- file_listing(details)
+      if ("licence" %in% give || lacks("licence")) meta_args$licence <- licences_of(details)
+      store(do.call(repo_file_metadata, meta_args), out, "written from parts")
+    } else if (!file.exists(zipf)) {
       list(status = "no files.zip")
     } else {
       lst <- zip_list_retry(zipf)
@@ -186,7 +279,6 @@ for (id in ids) {
         zip::unzip(zipf, files = members, exdir = tmp)
         repo <- file.path(tmp, id)
         file.rename(file.path(tmp, "downloaded"), repo)
-        out <- file.path(tmp, "out")
         # one preprint may not take more than an hour
         setTimeLimit(elapsed = 3600, transient = TRUE)
         on.exit(setTimeLimit(elapsed = Inf), add = TRUE)
@@ -197,24 +289,10 @@ for (id in ids) {
         # (scale detection is off by default from metacheck 0.5.2.38; the crates
         # of this database describe the scales)
         if ("scales" %in% names(formals(repo_file_metadata))) meta_args$scales <- TRUE
+        if (takes_parts) meta_args$parts <- file.path(out, "parts.rds")
         path <- do.call(repo_file_metadata, meta_args)
         setTimeLimit(elapsed = Inf)
-        g <- jsonlite::fromJSON(path, simplifyVector = FALSE)[["@graph"]]
-        ty <- vapply(g, function(e) paste(unlist(e[["@type"]]), collapse = "+"), "")
-        dest <- file.path(out_root, id, "ro-crate-metadata.json")
-        dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
-        if (!file.copy(path, dest, overwrite = TRUE)) stop("could not write ", dest)
-        # each scale's OpenScales definition (openscales/<code>/<code>.osd, from
-        # metacheck 0.5.2.39), which the crate lists as its files; those of an
-        # earlier run of this preprint go, as the crate no longer lists them
-        osd_dest <- file.path(out_root, id, "openscales")
-        unlink(osd_dest, recursive = TRUE)
-        if (dir.exists(file.path(out, "openscales")) &&
-            !all(file.copy(file.path(out, "openscales"), dirname(dest), recursive = TRUE)))
-          stop("could not write ", osd_dest)
-        id_of <- vapply(g, function(e) as.character(e[["@id"]] %||% ""), "")
-        list(status = "written", files = sum(grepl("File", ty) & !startsWith(id_of, "openscales/")),
-             variables = sum(ty == "PropertyValue"))
+        store(path, out, "written")
       }
     }
   }, error = function(e) list(status = "error", error = gsub("[\r\n]+", " ", conditionMessage(e))))
