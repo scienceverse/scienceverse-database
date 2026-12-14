@@ -78,6 +78,39 @@ PACK = {"level": 10, "type": 4, "role": 8, "unit": 5, "shape": 20}
 MODE_MAX = 40
 # the kinds of file metacheck tells apart, in the order of crates.json's "kd"
 KINDS = ["data", "code", "documentation", "materials", "output"]
+# every file the build left out and why, reported together at its end
+# (left_out_report): a crate missing from the site is otherwise one line deep
+# in the log, and stays missing build after build without anyone seeing it
+LEFT_OUT = []
+
+
+def left_out(msg):
+    print(msg, file=sys.stderr)
+    LEFT_OUT.append(msg)
+
+
+def left_out_report():
+    """The files the build left out, at the end of its output and, on GitHub,
+    in the run's summary and as a warning each (a crate pCloud serves damaged,
+    while the copy on the computer that wrote it is whole, is repaired by
+    writing the crate again: metacheck 0.6.0.2 and later write a new crate
+    whenever it is written again, which pCloud then stores anew)."""
+    if not LEFT_OUT:
+        return
+    files = f"{len(LEFT_OUT)} file{'' if len(LEFT_OUT) == 1 else 's'}"
+    print(f"{files} left out:", flush=True)
+    for msg in LEFT_OUT:
+        print(f"  {msg}", flush=True)
+    if os.environ.get("GITHUB_ACTIONS"):
+        for msg in LEFT_OUT:
+            # (a workflow command ends at a line break; % starts an escape)
+            esc = msg.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            print(f"::warning title=Left out of the site::{esc}", flush=True)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as f:
+            f.write(f"### {files} left out of the site\n\n")
+            f.write("".join(f"- `{m.replace('`', chr(39))}`\n" for m in LEFT_OUT))
 
 
 # ── pCloud ────────────────────────────────────────────────────────────────────
@@ -210,20 +243,20 @@ def remote_crates(roots, cache):
                 job.result()
                 fetched += 1
             except (RuntimeError, OSError, ValueError) as e:
-                print(f"{jobs[job]} not read ({e})", file=sys.stderr)
+                left_out(f"{jobs[job]} not read ({e})")
 
     for path, fileid, h, code, osd in found:
         try:
             crate = get(fileid, os.path.join(cache, name(h, ".json")), json.loads)
         except (RuntimeError, OSError, ValueError) as e:
-            print(f"{path}: not read ({e})", file=sys.stderr)
+            left_out(f"{path}: not read ({e})")
             continue
         code_file = None
         if code:
             try:
                 code_file = get(code[0], os.path.join(cache, name(code[1], ".jsonl.gz")), gzip.decompress)
             except (RuntimeError, OSError, ValueError, EOFError) as e:
-                print(f"{path}: its code not read ({e})", file=sys.stderr)
+                left_out(f"{path}: its code not read ({e})")
         osd_files = {rel: os.path.join(cache, name(h2, ".osd")) for rel, _, h2 in osd}
         yield path, crate, code_file, {r: f for r, f in osd_files.items() if os.path.exists(f)}
     print(f"{fetched} files downloaded, the others from the cache", flush=True)
@@ -781,7 +814,7 @@ def copy_osd(out, sid, detail, osd):
             with open(osd[rel], encoding="utf-8") as f:
                 rec = json.load(f)
         except (OSError, ValueError) as e:
-            print(f"{sid}: {rel} not read ({e})", file=sys.stderr)
+            left_out(f"{sid}: {rel} not read ({e})")
             continue
         name = os.path.basename(rel)
         os.makedirs(os.path.join(out, "osd", sid), exist_ok=True)
@@ -839,10 +872,10 @@ def build(crates, out):
         try:
             summary, detail, refs = read_crate(path, local_file, code_file)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-            print(f"{path}: skipped ({e})", file=sys.stderr)
+            left_out(f"{path}: skipped ({e})")
             continue
         if summary["id"] in seen:
-            print(f"{path}: a crate with the id {summary['id']} is already in the index", file=sys.stderr)
+            left_out(f"{path}: a crate with the id {summary['id']} is already in the index")
             continue
         seen.add(summary["id"])
         i = len(rows)
@@ -925,6 +958,7 @@ def main():
             sys.exit("PCLOUD_TOKEN and PCLOUD_HOST are not set")
         crates = list(remote_crates(roots, a.cache))
     build(crates, a.out)
+    left_out_report()
 
 
 if __name__ == "__main__":
