@@ -22,13 +22,17 @@ Database tables:
          name_confidence, n_items, items, labels, answers, response_min,
          response_max, response_points, alpha, omega_total, n_complete,
          reversed_items, scoring, selection_probability,
-         osd_file, group_key)
+         osd_file, group_key, occasion, instrument)
         one row per scale in a data file. `items` are the items' names
         (space between), `labels` their labels or questions (" | " between),
         `answers` the labelled answers ("1 = Never; 5 = Always"), `osd_file`
-        the site's address of its OpenScales file (data/osd/...), and
-        `group_key` the same for every scale of one named instrument (its
-        code, else its name) and of its own for a set without a name
+        the site's address of its OpenScales file (data/osd/...),
+        `instrument` the name of the instrument it measures, for a name from
+        the paper or from metacheck's list (not for a name made of the
+        words its column names begin with: "Comm", "Agree"), the same for
+        every version of the instrument (see bare_name()), and `group_key`
+        the same for every scale of one instrument and of its own for a set
+        without an instrument's name
   items(scale_id, position, item, text, reversed)
         the items, with their wording from the OpenScales record
   answer_options(scale_id, value, label)
@@ -48,6 +52,7 @@ texts are kept apart in blocks.
 import gzip
 import json
 import os
+import re
 import shutil
 import sqlite3
 
@@ -55,6 +60,42 @@ CHUNK = 10 * 1024 * 1024
 PAGE = 1024
 # the chunks' extension: a type GitHub Pages does not compress (build_code_db.py)
 SUFFIX = ".png"
+
+
+# The words left out of an instrument's name to tell its versions apart:
+# metacheck's .acronym_bare_name() (scale-names.R), with "extra" and "ultra".
+BARE_DROP = re.compile(r"\b(revised|short|extra|ultra|form|version|brief|scale|scales|questionnaire"
+                       r"|inventory|index|test|measure|survey|checklist|schedule|[0-9]+|[ivx]+)\b|[^a-z0-9 ]")
+
+
+def bare_name(name):
+    """What the versions and subscales of one instrument have in common: its
+    name before a colon (the subscale), without bracketed text, version
+    numbers and the words for its version and kind. "Big Five Inventory-2",
+    "Big Five Inventory 10" and "Big Five Inventory-2 Extra-Short (PIAAC)"
+    are "big five"; "Big Five Aspect Scales: Openness" is "big five aspect"."""
+    x = re.sub(r"\([^)]*\)", " ", name.split(":")[0].lower())
+    x = re.sub(r"\s+", " ", BARE_DROP.sub(" ", x)).strip()
+    return x or name.lower()
+
+
+def instrument_names(xs):
+    """The name shown for each instrument (bare_name()): the most common of its
+    names before a colon, and of those the shortest ("Big Five Inventory", not
+    "Big Five Inventory-2"). `xs` are scale_fields() of every scale."""
+    count = {}
+    for x in xs:
+        if is_instrument(x):
+            n = x["name"].split(":")[0].strip()
+            count.setdefault(bare_name(x["name"]), {}).setdefault(n, 0)
+            count[bare_name(x["name"])][n] += 1
+    return {k: min(c, key=lambda n: (-c[n], len(n), n)) for k, c in count.items()}
+
+
+def is_instrument(x):
+    """Whether a scale's name is an instrument's: from the paper or metacheck's
+    list, not the words its column names begin with."""
+    return bool(x["name"]) and x["name_source"] != "column_names"
 
 
 def texts(xs):
@@ -146,7 +187,7 @@ def build(rows, out_dir):
           n_items INTEGER, items TEXT, labels TEXT, answers TEXT, response_min REAL,
           response_max REAL, response_points INTEGER, alpha REAL, omega_total REAL,
           n_complete INTEGER, reversed_items TEXT, scoring TEXT,
-          selection_probability REAL, osd_file TEXT, group_key TEXT, occasion TEXT);
+          selection_probability REAL, osd_file TEXT, group_key TEXT, occasion TEXT, instrument TEXT);
         CREATE TABLE items (scale_id INTEGER, position INTEGER, item TEXT, text TEXT, reversed INTEGER);
         CREATE TABLE answer_options (scale_id INTEGER, value REAL, label TEXT);
     """)
@@ -157,34 +198,38 @@ def build(rows, out_dir):
     seen = set()
     # a scale counts once per data file: its occasions in one file are one scale
     uses = set()
-    for scale_id, (study, d, k, s, rec) in enumerate(rows, 1):
+    fields = [scale_fields(d, s) for _, d, _, s, _ in rows]
+    shown = instrument_names(fields)
+    for scale_id, ((study, d, k, s, rec), x) in enumerate(zip(rows, fields), 1):
         if study not in seen:
             seen.add(study)
             con.execute("INSERT INTO studies VALUES (?, ?, ?, ?, ?, ?, ?)",
                         (study, d.get("id"), d.get("src"), d.get("src_label"), d.get("title"), d.get("doi"),
                          d.get("url") if isinstance(d.get("url"), str) else None))
-        x = scale_fields(d, s)
         labels = scale_labels(d, k)
         answers = osd_answers(rec)
         wording = osd_items(rec)
         answers_text = "; ".join(f"{number(v)} = {t}" for v, t in answers)
-        # a named instrument is one group; a set without a name is one group
-        # in its study with its occasions and its other files (one .osd file)
-        group = ("n:" + (x["code"] or x["name"].lower())) if x["name"] else \
+        # an instrument is one group, all its versions together; a set without
+        # an instrument's name is one group in its study with its occasions and
+        # its other files (one .osd file)
+        x["instrument"] = shown[bare_name(x["name"])] if is_instrument(x) else None
+        group = ("n:" + bare_name(x["name"])) if x["instrument"] else \
             (f"o:{study}:{x['osd_file']}" if x["osd_file"] else f"u:{scale_id}")
         uses.add((study, x["data_file"], group))
-        con.execute("INSERT INTO scales VALUES (" + ", ".join("?" * 25) + ")",
+        con.execute("INSERT INTO scales VALUES (" + ", ".join("?" * 26) + ")",
                     (scale_id, study, d.get("id"), d.get("src"), x["data_file"], x["name"], x["code"],
                      x["name_source"], x["name_confidence"], x["n_items"], " ".join(x["items"]),
                      " | ".join(t for t in labels if t)[:2000] or None, answers_text or None,
                      x["response_min"], x["response_max"], x["response_points"], x["alpha"],
                      x["omega_total"], x["n_complete"], "; ".join(x["reversed_items"]) or None,
-                     x["scoring"], x["selection_probability"], x["osd_file"], group, x["occasion"]))
+                     x["scoring"], x["selection_probability"], x["osd_file"], group, x["occasion"],
+                     x["instrument"]))
         rev = set(x["reversed_items"])
         con.executemany("INSERT INTO items VALUES (?, ?, ?, ?, ?)",
                         [(scale_id, n, it, wording.get(it), int(it in rev)) for n, it in enumerate(x["items"], 1)])
         con.executemany("INSERT INTO answer_options VALUES (?, ?, ?)", [(scale_id, v, t) for v, t in answers])
-        names = [x["name"] or "", x["code"] or ""] + x["items"]
+        names = [x["name"] or "", x["instrument"] or "", x["code"] or ""] + x["items"]
         text = " ".join(names + [n.replace("_", " ") for n in names if "_" in n] + labels
                         + [t for t in wording.values() if t] + [t for _, t in answers]
                         + [os.path.basename(x["data_file"] or "")])

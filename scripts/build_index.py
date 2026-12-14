@@ -656,7 +656,9 @@ def read_crate(path, local_file, code_file=None):
         "ver": m.group(1) if m else None,
         # the scales found, those named, and the rating columns in no scale
         "sc": len(scales) or None,
-        "scn": sum(1 for x in scales if x.get("name")) or None,
+        # (named: from the paper or metacheck's list, not from the words its
+        # column names begin with)
+        "scn": sum(1 for x in scales if x.get("name") and x.get("ns") != "column_names") or None,
         "fr": len(free_ids) or None,
     }.items() if v is not None})
     detail = scrub({

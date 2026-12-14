@@ -14,7 +14,9 @@ make_preprint_crates.R reads it.
 
 With --full-text, each file also holds every text of the paper by its
 text_id (`full_text`), so that make_preprint_crates.R gives metacheck the
-paper's text (to name the scales in the data, for one).
+paper's text (to name the scales in the data, for one). `text_withheld` is
+true when the report site keeps no text of the preprint, as its licence does
+not allow sharing it.
 
 Usage:
     python scripts/preprint_papers.py <report site repository folder> <out folder> [--full-text]
@@ -90,6 +92,10 @@ def paper_of(d, full_text=False):
         **({"full_text": {str(t["text_id"]): t.get("text") for t in paper.get("text") or []
                           if isinstance(t, dict) and t.get("text_id") is not None}}
            if full_text else {}),
+        # the report site keeps no text of a preprint whose licence does not
+        # allow sharing it (its update.py, withhold_text()): its full text is
+        # then empty for that reason
+        "text_withheld": bool(paper.get("text_withheld")),
     }
 
 

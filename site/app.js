@@ -661,8 +661,10 @@
     const seq = ++scalesSeq;
     const q = ftsQuery(S.q.trim());
     const cond = [], args = [];
-    if (S.scKind === "named") cond.push("name IS NOT NULL");
-    if (S.scKind === "unnamed") cond.push("name IS NULL");
+    // (an instrument's name is one from the paper or metacheck's list; a name
+    // made of the words the column names begin with is not one)
+    if (S.scKind === "named") cond.push("instrument IS NOT NULL");
+    if (S.scKind === "unnamed") cond.push("instrument IS NULL");
     if (S.src) { cond.push("src = ?"); args.push(S.src); }
     if (q) { cond.push("scale_id IN (SELECT rowid FROM scale_text WHERE scale_text MATCH ?)"); args.push(q); }
     const where = cond.length ? " WHERE " + cond.join(" AND ") : "";
@@ -670,12 +672,12 @@
     let cfg, tot, groups, rows;
     try {
       cfg = await getJSON("data/scales/scales.json");
-      // a named instrument is one group (group_key: its code, else its name);
-      // a set without a name is a group of its own
+      // an instrument is one group, with all its versions (group_key); a set
+      // without an instrument's name is a group of its own
       // (a scale counts once per data file: its occasions in one file are one)
       tot = (await scalesDb.query(`SELECT count(DISTINCT study || '|' || ifnull(data_file, '') || '|' || group_key) AS n, count(DISTINCT group_key) AS g,
-        count(DISTINCT CASE WHEN name IS NOT NULL THEN group_key END) AS named FROM scales${where}`, args))[0];
-      groups = await scalesDb.query(`SELECT group_key AS k, max(name) AS gname, count(DISTINCT study) AS ns
+        count(DISTINCT CASE WHEN instrument IS NOT NULL THEN group_key END) AS named FROM scales${where}`, args))[0];
+      groups = await scalesDb.query(`SELECT group_key AS k, max(instrument) AS gname, count(DISTINCT study) AS ns
         FROM scales${where} GROUP BY group_key ORDER BY ns DESC, gname IS NULL, gname LIMIT ${S.limit}`, args);
       rows = groups.length ? await scalesDb.query(`SELECT * FROM scales${where}${where ? " AND" : " WHERE"}
         group_key IN (${groups.map(() => "?").join(",")}) ORDER BY scale_id`, args.concat(groups.map((g) => g.k))) : [];
@@ -687,7 +689,7 @@
     }
     if (seq !== scalesSeq || S.tab !== "scales") return;
     const dl = cfg.download || {};
-    $("count").innerHTML = `${fmtInt(tot.n)} of ${fmtInt(cfg.scales)} scales; ${fmtInt(tot.named)} named instrument${tot.named === 1 ? "" : "s"}, ${fmtInt(tot.g - tot.named)} set${tot.g - tot.named === 1 ? "" : "s"} without a name`
+    $("count").innerHTML = `${fmtInt(tot.n)} of ${fmtInt(cfg.scales)} scales; ${fmtInt(tot.named)} named instrument${tot.named === 1 ? "" : "s"}, ${fmtInt(tot.g - tot.named)} set${tot.g - tot.named === 1 ? "" : "s"} without an instrument's name`
       // the whole database, and every OpenScales record, for download
       + (cfg.scales && dl.sqlite ? ` · download all: <a href="${esc(dl.sqlite)}" download>SQLite</a>, <a href="${esc(dl.jsonl)}" download>JSON lines</a>` : "");
     if (!tot.n) { $("results").innerHTML = '<div class="empty">No scale matches.</div>'; return; }
@@ -695,7 +697,10 @@
     rows.forEach((r) => (byGroup[r.group_key] = byGroup[r.group_key] || []).push(r));
     const row = (r) => {
       const c = crates[r.study];
-      return `<tr><td><a href="#/s/${esc(c.id)}">${esc(c.t)}</a></td>
+      // the name this study's scale has, when it is another version or a
+      // subscale of the instrument the group shows
+      const own = r.instrument && r.name && r.name !== r.instrument ? `<div class="muted" style="font-size:12px">${esc(r.name)}</div>` : "";
+      return `<tr><td><a href="#/s/${esc(c.id)}">${esc(c.t)}</a>${own}</td>
         <td class="path">${r.occasion ? `<span class="muted">${esc(r.occasion)}</span> ` : ""}${esc(base(r.data_file || ""))}${r.osd_file ? ` <a href="${esc(r.osd_file)}" download title="its OpenScales file">.osd</a>` : ""}</td>
         <td class="n">${fmtInt(r.n_items)}</td><td>${itemList(r.items, 8)}</td><td class="n">${range(r.response_min, r.response_max)}</td>
         <td class="n">${r.alpha != null ? fmtNum(r.alpha) : ""}</td><td>${esc(r.scoring || "")}</td></tr>`;
@@ -706,7 +711,10 @@
       const rs = byGroup[g.k] || [];
       const nf = new Set(rs.map((r) => r.study + "|" + (r.data_file || ""))).size;
       const first = rs[0] || {};
-      const title = g.gname ? esc(g.gname) : `<span class="muted">No name:</span> ${itemList(first.items, 6)}`;
+      // (a set named only from the words its column names begin with has no
+      // instrument's name; those words are shown beside its items)
+      const words = !g.gname && first.name ? ` <span class="muted" style="font-size:12px">(column words: ${esc(first.name)})</span>` : "";
+      const title = g.gname ? esc(g.gname) : `<span class="muted">No name:</span> ${itemList(first.items, 6)}${words}`;
       const labels = !g.gname && first.labels ? `<div class="ref-m">${cut(first.labels)}</div>` : "";
       // (the answers as the first data file with labelled answers gives them)
       const withAnswers = rs.find((r) => r.answers);

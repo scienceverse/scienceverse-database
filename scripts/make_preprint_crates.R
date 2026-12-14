@@ -28,6 +28,11 @@
 # metacheck 0.5.2.28 or later; a GitHub repository's LICENSE file metacheck
 # finds itself.
 #
+# A preprint needs its details file with the paper's full text
+# (preprint_papers.py --full-text): without it, it gets no crate and the log
+# gives the status "no paper" or "no paper text". CRATE_IDS, when set, is a
+# file with one preprint id per line, and only these are done.
+#
 # CRATE_OUT, when set, is the folder the crates are written to instead
 # (<CRATE_OUT>/<id>/ro-crate-metadata.json), so a trial version can be made
 # without changing the crates the site is built from. When a preprint's
@@ -131,11 +136,29 @@ paper_details <- function(id) {
   if (file.exists(f)) jsonlite::fromJSON(f, simplifyVector = FALSE)
 }
 
+# what is missing from a preprint's details for its crate: "no paper" without
+# a details file, "no paper text" when it holds no full text (a details file
+# made without --full-text, or a preprint whose text could not be read);
+# NULL when nothing is missing. Without the text metacheck cannot name the
+# scales from the paper, and without the details the crate has no title,
+# authors or references, so such a preprint gets no crate (until 2026-12-14
+# it got one with test_paper()'s title "Test Paper" and no text, unnoticed).
+# A preprint whose text the report site withholds, as its licence does not
+# allow sharing it (`text_withheld`), gets its crate without the text: the
+# run's output says so.
+paper_missing <- function(p) {
+  if (is.null(p)) return("no paper")
+  ft <- unlist(p$full_text)
+  if ((!length(ft) || !any(nzchar(trimws(ft)))) && !isTRUE(p$text_withheld)) return("no paper text")
+  NULL
+}
+
 # the preprint as a paper object: what repo_file_metadata() reads of it
+# (test_paper() gives the table layout; its title "Test Paper" is replaced)
 as_paper <- function(id, p) {
+  if (is.null(p)) stop("no details for ", id)
   paper <- test_paper(id)
-  if (is.null(p)) return(paper)
-  paper$info$title <- p$title
+  paper$info$title <- p$title %||% NA_character_
   paper$info$doi <- p$doi
   # (info is a table of one row: the keywords are one cell)
   if (length(p$keywords)) paper$info$keywords <- list(unlist(p$keywords))
@@ -217,6 +240,9 @@ ids <- sort(list.dirs(root, full.names = FALSE, recursive = FALSE))
 # the preprints done already are left out first, so that a restart shares
 # out what is left evenly
 ids <- setdiff(ids, already)
+# CRATE_IDS, when set, is a file with one preprint id per line: only these are done
+ids_file <- Sys.getenv("CRATE_IDS")
+if (nzchar(ids_file)) ids <- intersect(ids, trimws(readLines(ids_file, warn = FALSE)))
 ids <- ids[(seq_along(ids) - 1L) %% workers == worker - 1L]
 cat(sprintf("metacheck %s: %d preprints to do (worker %d of %d)\n", version, length(ids), worker, workers))
 
@@ -229,6 +255,15 @@ for (id in ids) {
   t0 <- Sys.time()
   row <- list(id = id, metacheck = version, when = format(Sys.time(), "%Y-%m-%d %H:%M:%S"))
   zipf <- file.path(root, id, "files.zip")
+  # a preprint without its details or its text gets no crate; its status says
+  # which, and a later run tries it again (see paper_missing())
+  missing <- tryCatch(paper_missing(paper_details(id)), error = function(e) NULL)
+  if (!is.null(missing) && file.exists(zipf)) {
+    row <- c(row, list(status = missing, seconds = 0))
+    write_log(row)
+    cat(sprintf("%s %s\n", id, missing))
+    next
+  }
   tmp <- tempfile("crate_"); dir.create(tmp)
   # the crate metacheck wrote in `out`, put in the preprint's folder with its
   # scales' files and its parts; what it describes, for the log
@@ -300,6 +335,8 @@ for (id in ids) {
   unlink(tmp, recursive = TRUE)
   row <- c(row, res, list(seconds = round(as.numeric(Sys.time() - t0, units = "secs"), 1)))
   write_log(row)
-  cat(sprintf("%s %s %s files, %s variables, %.0f s%s\n", id, row$status, row$files %||% "-",
-              row$variables %||% "-", row$seconds, if (!is.null(row$error)) paste0(": ", row$error) else ""))
+  withheld <- isTRUE(tryCatch(paper_details(id)$text_withheld, error = function(e) FALSE))
+  cat(sprintf("%s %s %s files, %s variables, %.0f s%s%s\n", id, row$status, row$files %||% "-",
+              row$variables %||% "-", row$seconds, if (!is.null(row$error)) paste0(": ", row$error) else "",
+              if (withheld) " (paper text withheld by its licence)" else ""))
 }
