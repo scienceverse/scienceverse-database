@@ -1,0 +1,65 @@
+# Downloads each files.zip and parts.rds on pCloud once and tests that it can
+# be opened (scripts/check_downloads.py): pCloud can serve a damaged copy while
+# the checksum it records is right, and nothing else downloads these files.
+#
+# Runs every night and by hand (Actions tab, "Run workflow"). Not part of the
+# site's workflow, so that its hour of downloads never holds up publishing the
+# site. Uses the same secrets as the site, PCLOUD_TOKEN and PCLOUD_HOST. The
+# record of the tests is kept in the Actions cache, so a file is tested once
+# until it changes; the files never tested are tested for an hour a night.
+# A damaged file marks the run as failed. A pull request that changes the
+# script or this workflow runs it for 3 minutes, as a test.
+name: Check the downloads on pCloud
+
+on:
+  schedule:
+    - cron: "17 1 * * *"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Time for the files never tested (minutes)"
+        default: "60"
+  pull_request:
+    paths:
+      - scripts/check_downloads.py
+      - .github/workflows/downloads.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: download-checks
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore the record of the tests
+        uses: actions/cache/restore@v4
+        with:
+          path: .download_checks
+          key: download-checks-${{ github.run_id }}
+          restore-keys: download-checks-
+
+      - name: Test the files
+        env:
+          PCLOUD_TOKEN: ${{ secrets.PCLOUD_TOKEN }}
+          PCLOUD_HOST: ${{ secrets.PCLOUD_HOST }}
+          MINUTES: ${{ github.event_name == 'pull_request' && '3' || inputs.minutes || '60' }}
+        run: |
+          # build_index.py, whose pCloud functions the script uses, needs zstandard
+          python3 -m pip install --quiet zstandard
+          python3 scripts/check_downloads.py --record .download_checks/record.json --minutes "$MINUTES"
+
+      # saved also when a damaged file has made the run fail, which the cache
+      # action's own saving at the end would not do
+      - name: Save the record of the tests
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .download_checks
+          key: download-checks-${{ github.run_id }}
