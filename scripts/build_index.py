@@ -48,6 +48,7 @@ import urllib.parse
 import urllib.request
 
 from code_features import features
+import build_api_db
 import build_code_db
 import build_scales_db
 
@@ -831,8 +832,16 @@ def copy_osd(out, sid, detail, osd):
     return recs
 
 
-def build(crates, out):
+def build(crates, out, api_db=None):
     os.makedirs(os.path.join(out, "crate"), exist_ok=True)
+    # the search API's database (build_api_db.py), when asked for: a fault in
+    # it is reported and leaves it out, and never stops the site's build
+    api = None
+    if api_db:
+        try:
+            api = build_api_db.ApiDb(api_db)
+        except Exception as e:   # (any fault: it must not stop the site's build)
+            left_out(f"the API database {api_db}: not made ({e!r})")
     # vars.json, column by column, one entry per variable:
     #   c  the study (its place in crates.json)     n  the name
     #   l  the label, q the question (numbers into L)
@@ -887,6 +896,12 @@ def build(crates, out):
         recs = copy_osd(out, summary["id"], detail, osd)
         n_osd += len({x["osd"] for x in detail.get("scales") or [] if x.get("osd")})
         write_detail(out, summary["id"], detail)
+        if api:
+            try:
+                api.add(summary, detail)
+            except Exception as e:
+                left_out(f"the API database: not made ({summary['id']}: {e!r})")
+                api = None
         for k, s in enumerate(detail.get("scales") or []):
             scale_rows.append((i, detail, k, s, recs.get(k)))
         for v in detail["variables"]:
@@ -939,6 +954,11 @@ def build(crates, out):
             "scales": scales_db["scales"]}
     with open(os.path.join(out, "meta.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False)
+    if api:
+        try:
+            api.finish(with_code, with_refs, meta)
+        except Exception as e:
+            left_out(f"the API database: not made ({e!r})")
     print(f"index: {meta['crates']} crates, {meta['files']} files, {meta['variables']} variables, "
           f"{meta['scales']} scales, {n_osd} scale definitions (.osd)", flush=True)
 
@@ -949,6 +969,7 @@ def main():
     ap.add_argument("--local", help="the local folder that is pCloud's Applications/metacheck")
     ap.add_argument("--roots", default=",".join(ROOTS))
     ap.add_argument("--cache", default=".crate_cache")
+    ap.add_argument("--api-db", help="also write the search API's database (one SQLite file) here")
     a = ap.parse_args()
     roots = [r for r in a.roots.split(",") if r]
     if a.local:
@@ -957,7 +978,7 @@ def main():
         if not (os.environ.get("PCLOUD_TOKEN") and os.environ.get("PCLOUD_HOST")):
             sys.exit("PCLOUD_TOKEN and PCLOUD_HOST are not set")
         crates = list(remote_crates(roots, a.cache))
-    build(crates, a.out)
+    build(crates, a.out, a.api_db)
     left_out_report()
 
 

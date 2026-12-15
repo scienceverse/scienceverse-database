@@ -8,6 +8,8 @@
 # psyarxiv_metacheck uses them; made by scripts/pcloud_login.py in
 # medrxiv_metacheck). Downloaded crates are kept in the Actions cache by their
 # pCloud hash, so a run downloads only the crates that are new or changed.
+# The same run writes the search API's database (scripts/build_api_db.py) and
+# puts it, compressed, on the release "api-database", replacing the last one.
 name: Build and publish the site
 
 on:
@@ -18,7 +20,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  # (write: to replace the API database on its release)
+  contents: write
   pages: write
   id-token: write
 
@@ -52,8 +55,9 @@ jobs:
           python3 -m pip install --quiet zstandard
           mkdir -p _site
           cp -r site/. _site/
-          python3 scripts/build_index.py --out _site/data --cache .crate_cache
+          python3 scripts/build_index.py --out _site/data --cache .crate_cache --api-db api/scienceverse.sqlite
           du -sh _site
+          ls -l api || true
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
@@ -82,3 +86,22 @@ jobs:
         name: Publish again (third try)
         if: steps.deployment_2.outcome == 'failure'
         uses: actions/deploy-pages@v4
+
+      # The search API's database, after the site is published, so that a
+      # fault here never holds the site back. The checksum file goes up last:
+      # a server that downloads the database compares it with that file, and
+      # takes it only when the two agree.
+      - name: Put the API database on its release
+        if: always() && hashFiles('api/scienceverse.sqlite') != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gzip -6 -c api/scienceverse.sqlite > api/scienceverse.sqlite.gz
+          (cd api && sha256sum scienceverse.sqlite.gz > scienceverse.sqlite.gz.sha256)
+          ls -l api
+          gh release view api-database >/dev/null 2>&1 || gh release create api-database \
+            --title "Search API database" --latest=false \
+            --notes "scienceverse.sqlite.gz: every study, file, variable, scale, code file and reference of the Scienceverse Database in one SQLite file, made each night with the site (scripts/build_api_db.py describes its tables). scienceverse.sqlite.gz.sha256: its checksum."
+          gh release upload api-database api/scienceverse.sqlite.gz --clobber
+          gh release upload api-database api/scienceverse.sqlite.gz.sha256 --clobber
