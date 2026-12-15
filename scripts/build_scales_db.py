@@ -3,9 +3,10 @@ which the website queries in the browser, as it queries the code
 (build_code_db.py), and which can be downloaded whole.
 
 build(rows, out_dir) writes, in out_dir:
-  scales.sqlite3.000.png, ...   the database, cut into chunks of CHUNK bytes;
-                                sql.js-httpvfs reads only the pages a search
-                                needs (.png: see build_code_db.py)
+  scales.<h>.sqlite3.000.png, ... the database, cut into chunks of CHUNK
+                                bytes; sql.js-httpvfs reads only the pages a
+                                search needs (.png and <h>, the content tag: see
+                                build_code_db.py)
   scales.json                   how the website opens it
   openscales.sqlite.gz          the same database in one file, for download
   openscales.jsonl.gz           every scale in a data file, one line each: its
@@ -29,10 +30,12 @@ Database tables:
         the site's address of its OpenScales file (data/osd/...),
         `instrument` the name of the instrument it measures, for a name from
         the paper or from metacheck's list (not for a name made of the
-        words its column names begin with: "Comm", "Agree"), the same for
-        every version of the instrument (see bare_name()), and `group_key`
-        the same for every scale of one instrument and of its own for a set
-        without an instrument's name
+        words its column names begin with: "Comm", "Agree", nor for a name
+        of what is measured, name_source "topic": "artificial
+        intelligence"), the same for every version of the instrument (see
+        bare_name()), and `group_key` the same for every scale of one
+        instrument, the same for every scale named after one topic, and of
+        its own for a set without a name
   items(scale_id, position, item, text, reversed)
         the items, with their wording from the OpenScales record
   answer_options(scale_id, value, label)
@@ -56,6 +59,8 @@ import re
 import shutil
 import sqlite3
 
+from build_code_db import chunk_file, remove_chunks
+
 CHUNK = 10 * 1024 * 1024
 PAGE = 1024
 # the chunks' extension: a type GitHub Pages does not compress (build_code_db.py)
@@ -64,6 +69,8 @@ SUFFIX = ".png"
 
 # The words left out of an instrument's name to tell its versions apart:
 # metacheck's .acronym_bare_name() (scale-names.R), with "extra" and "ultra".
+# Apostrophes and a plural s are left out too, as metacheck's
+# .scale_name_key() does ("Big Five Aspects Scale", "Big Five Aspect Scales").
 BARE_DROP = re.compile(r"\b(revised|short|extra|ultra|form|version|brief|scale|scales|questionnaire"
                        r"|inventory|index|test|measure|survey|checklist|schedule|[0-9]+|[ivx]+)\b|[^a-z0-9 ]")
 
@@ -73,9 +80,13 @@ def bare_name(name):
     name before a colon (the subscale), without bracketed text, version
     numbers and the words for its version and kind. "Big Five Inventory-2",
     "Big Five Inventory 10" and "Big Five Inventory-2 Extra-Short (PIAAC)"
-    are "big five"; "Big Five Aspect Scales: Openness" is "big five aspect"."""
+    are "big five"; "Big Five Aspect Scales: Openness" and "Big Five Aspects
+    Scale" are "big five aspect"."""
     x = re.sub(r"\([^)]*\)", " ", name.split(":")[0].lower())
+    x = re.sub(r"['\u2019]", "", x)
     x = re.sub(r"\s+", " ", BARE_DROP.sub(" ", x)).strip()
+    x = " ".join(w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w
+                 for w in x.split())
     return x or name.lower()
 
 
@@ -94,8 +105,9 @@ def instrument_names(xs):
 
 def is_instrument(x):
     """Whether a scale's name is an instrument's: from the paper or metacheck's
-    list, not the words its column names begin with."""
-    return bool(x["name"]) and x["name_source"] != "column_names"
+    list, not the words its column names begin with, and not a topic (what
+    the paper says is measured, which metacheck says is no instrument's name)."""
+    return bool(x["name"]) and x["name_source"] not in ("column_names", "topic")
 
 
 def texts(xs):
@@ -172,8 +184,9 @@ def scale_labels(d, k):
 
 def build(rows, out_dir):
     os.makedirs(out_dir, exist_ok=True)
+    remove_chunks(out_dir, "scales")
     for f in os.listdir(out_dir):
-        if f.startswith("scales.sqlite3") or f.startswith("openscales."):
+        if f.startswith("openscales."):
             os.remove(os.path.join(out_dir, f))
     db_path = os.path.join(out_dir, "scales.sqlite3")
     con = sqlite3.connect(db_path)
@@ -210,11 +223,13 @@ def build(rows, out_dir):
         answers = osd_answers(rec)
         wording = osd_items(rec)
         answers_text = "; ".join(f"{number(v)} = {t}" for v, t in answers)
-        # an instrument is one group, all its versions together; a set without
-        # an instrument's name is one group in its study with its occasions and
-        # its other files (one .osd file)
+        # an instrument is one group, all its versions together, and so is a
+        # topic; a set without a name is one group in its study with its
+        # occasions and its other files (one .osd file)
         x["instrument"] = shown[bare_name(x["name"])] if is_instrument(x) else None
+        topic = bool(x["name"]) and x["name_source"] == "topic"
         group = ("n:" + bare_name(x["name"])) if x["instrument"] else \
+            ("t:" + bare_name(x["name"])) if topic else \
             (f"o:{study}:{x['osd_file']}" if x["osd_file"] else f"u:{scale_id}")
         uses.add((study, x["data_file"], group))
         con.execute("INSERT INTO scales VALUES (" + ", ".join("?" * 26) + ")",
@@ -253,18 +268,9 @@ def build(rows, out_dir):
     size = os.path.getsize(db_path)
     with open(db_path, "rb") as src, gzip.open(os.path.join(out_dir, "openscales.sqlite.gz"), "wb", compresslevel=9) as dst:
         shutil.copyfileobj(src, dst)
-    parts = 0
-    with open(db_path, "rb") as f:
-        while True:
-            chunk = f.read(CHUNK)
-            if not chunk:
-                break
-            with open(f"{db_path}.{parts:03d}{SUFFIX}", "wb") as g:
-                g.write(chunk)
-            parts += 1
-    os.remove(db_path)
+    name, parts = chunk_file(db_path, "scales", out_dir)
     config = {"serverMode": "chunked", "requestChunkSize": PAGE * 4, "databaseLengthBytes": size,
-              "serverChunkSize": CHUNK, "urlPrefix": "data/scales/scales.sqlite3.", "suffixLength": 3,
+              "serverChunkSize": CHUNK, "urlPrefix": f"data/scales/{name}", "suffixLength": 3,
               "urlSuffix": SUFFIX, "scales": len(uses), "studies": len(seen),
               "download": {"sqlite": "data/scales/openscales.sqlite.gz", "jsonl": "data/scales/openscales.jsonl.gz"}}
     with open(os.path.join(out_dir, "scales.json"), "w", encoding="utf-8") as f:
