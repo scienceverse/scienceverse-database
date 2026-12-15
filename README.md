@@ -152,6 +152,23 @@ The filter for R packages that the references do not name looks at the R package
 
 We know where the files of a study come from by the names of their top folders, which metacheck names after the address it downloaded from (`github.com_owner_repo`, `osf.io_abcde`, `doi.org_10.5281_zenodo.123`), and by the addresses of the files themselves when the RO-Crate has them. For a DOI, the prefix tells us the repository (10.17605 is OSF, 10.5281 Zenodo, 10.6084 figshare, 10.5061 Dryad, 10.17632 Mendeley Data, and 10.7910 and 10.5683 Dataverse). Anything else is shown as "another repository". The lists are `REPO_HOSTS` and `REPO_DOIS` in `build_index.py`, and the order in the filter is `REPOS` in `site/app.js`.
 
+### The database for the search API
+
+With `--api-db <file>`, `build_index.py` also writes everything the site shows into one SQLite file (`scripts/build_api_db.py`), in the same pass over the RO-Crates and from the same records, so that it shows what the site shows and leaves out what the site leaves out (the authors' email addresses). The site's own files are cut into forms a browser can read; this file holds the same in plain tables, with a full-text index on each table that people search:
+
+| Table | One row per |
+|---|---|
+| `studies` | study (RO-Crate): title, source, authors, DOI, licence, its address on the site, counts, and what its code does |
+| `authors` | author of a study, in order: name, ORCID, affiliation |
+| `files` | file a study shares or its repository lists: path, format, kind, size, where it can be got, rows and variables |
+| `variables` | variable of a data file: name, label, question, level, role, concept, statistics, value codes, its file and its scale |
+| `scales`, `scale_items` | scale metacheck found in a data file, and its items with their wording |
+| `code_files`, `code_texts` | code file (path, language, size, SHA-256), and the text of each distinct file |
+| `works`, `study_references` | work the studies cite (once, with the number of studies that cite it), and the works each study's paper cites, in order |
+| `meta` | when it was built, the number of rows of each table, the schema version |
+
+The full-text indexes are `studies_fts`, `variables_fts`, `scales_fts`, `works_fts` and `code_texts_fts` (FTS5, with the code search's rule that words are letters, digits and `_`). Each holds the rows of the table it is named after, so `SELECT * FROM variables WHERE variable_id IN (SELECT rowid FROM variables_fts WHERE variables_fts MATCH 'anxiety')` finds variables, and Datasette searches a table with `?_search=`. The nightly build puts the file, compressed, on the release [api-database](https://github.com/scienceverse/scienceverse-database/releases/tag/api-database) (`scienceverse.sqlite.gz`, with its checksum in `scienceverse.sqlite.gz.sha256`, uploaded last), replacing the one of the night before. A fault in making it is listed with the files left out, and never stops the site's build.
+
 ## The website
 
 `site/` is a static website without a build step. `index.html` is the page, `app.js` does everything (the searches, the filters, the page of a study, and the routing by `#/s/<id>` and `#/cites/<DOI or title>`), and `style.css` gives it the look of the Metacheck report sites. The font is Cabin (SIL Open Font License), served from `fonts/`, and `vendor/` holds sql.js-httpvfs and fzstd.
@@ -220,6 +237,7 @@ Use `serve.py`, and not Python's own `http.server`, to serve the site. The code 
 | `scripts/build_index.py` | builds the index (`data/`) from pCloud's API or drive | on GitHub, or locally |
 | `scripts/code_features.py` | finds what the code of a study does (used by `build_index.py`) | with `build_index.py` |
 | `scripts/build_code_db.py` | builds the full-text index of the code (used by `build_index.py`) | with `build_index.py` |
+| `scripts/build_api_db.py` | writes the search API's database, one SQLite file (used by `build_index.py --api-db`) | with `build_index.py` |
 | `scripts/check_downloads.py` | tests that each `files.zip` and `parts.rds` on pCloud opens | on GitHub, or locally (pCloud's drive) |
 | `scripts/serve.py` | a local web server that answers range requests | locally |
 | `code/09_remake_crates.R` in researchbox_archive | writes an RO-Crate per ResearchBox box | locally (R, metacheck, pCloud's drive) |
