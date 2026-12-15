@@ -166,6 +166,8 @@ The workflow `.github/workflows/site.yml` runs on GitHub Actions every night at 
 
 A build takes between 5 and 15 minutes. Builds wait for each other (`concurrency: pages`), and when several are waiting, only the most recent one runs, which is fine, because it contains all earlier changes. If an RO-Crate cannot be read, the build continues without it, and the log of the step "Build the index" names it ("not read" or "skipped").
 
+A second workflow, `.github/workflows/downloads.yml`, checks the files the site does not read. pCloud can serve a damaged copy of a file while the checksum it records for that file is right, and only a download finds this. Every night at 01:17 UTC, and whenever you start it by hand ("Check the downloads on pCloud", "Run workflow", where you can also set the time it may take), `scripts/check_downloads.py` downloads each `files.zip` and `parts.rds` under `/metacheck_downloads` and tests that it opens: every file in a zip archive is compared with the checksum the archive stores for it, and a `parts.rds` must decompress whole into R's saved data. A record of the results, kept in the Actions cache (`.download_checks`) by each file's pCloud hash, means that a file is tested once until it changes. Each run tests again the files that were damaged, then the files that are new or changed, and then, for an hour, the files that were never tested, newest first; the more than 100 GB already on pCloud are therefore tested over several nights. A damaged file is shown as a warning and in the run's summary, and marks the run as failed, so that GitHub sends an email. Write such a file to pCloud again from a whole copy. The workflow also runs, for 3 minutes, on a pull request that changes the script or the workflow. It is a workflow of its own so that its hour of downloads never holds up the publishing of the site.
+
 The workflow needs the repository secrets `PCLOUD_TOKEN` and `PCLOUD_HOST`, and GitHub Pages needs to be set to "GitHub Actions" (Settings, Pages, Source).
 
 ## Keys and access
@@ -218,6 +220,7 @@ Use `serve.py`, and not Python's own `http.server`, to serve the site. The code 
 | `scripts/build_index.py` | builds the index (`data/`) from pCloud's API or drive | on GitHub, or locally |
 | `scripts/code_features.py` | finds what the code of a study does (used by `build_index.py`) | with `build_index.py` |
 | `scripts/build_code_db.py` | builds the full-text index of the code (used by `build_index.py`) | with `build_index.py` |
+| `scripts/check_downloads.py` | tests that each `files.zip` and `parts.rds` on pCloud opens | on GitHub, or locally (pCloud's drive) |
 | `scripts/serve.py` | a local web server that answers range requests | locally |
 | `code/09_remake_crates.R` in researchbox_archive | writes an RO-Crate per ResearchBox box | locally (R, metacheck, pCloud's drive) |
 | `scripts/pcloud_login.py` in medrxiv_metacheck | makes the pCloud key and stores it as GitHub secrets | once, locally |
