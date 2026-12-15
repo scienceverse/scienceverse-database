@@ -2,10 +2,12 @@
 # with metacheck's functions for each platform, and keeps it in a table that
 # make_preprint_crates.R passes to repo_file_metadata(licence = ).
 #
-# The checks on a downloaded folder ask no platform anything, and the report
-# sites do not keep the licences repo_check finds online (for OSF it does not
-# even ask, osf_license = FALSE), so without this every crate's licence was
-# "unknown". A GitHub or GitLab repository is not asked: its LICENSE file is
+# The checks on a downloaded folder ask no platform anything, and until
+# 2026-12-15 the report sites did not keep the licences repo_check finds
+# online (and for OSF it did not ask, before metacheck 0.6.0.8), so without
+# this every crate's licence was "unknown". Since then the SURF server keeps
+# repo_check's repo_metadata, preprint_papers.py copies its licences, and
+# this table is needed only for preprints checked before. A GitHub or GitLab repository is not asked: its LICENSE file is
 # in the downloaded files, and metacheck finds it there. A ResearchBox box is
 # not asked either: its licence is that of its Zenodo record, which
 # researchbox_archive/data/zenodo_records.csv holds.
