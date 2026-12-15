@@ -10,6 +10,9 @@ authors (given and family name, affiliation, email, ORCID, whether
 corresponding, CRediT roles), and its references: the reference list as read
 from the paper (`bib`), the matches found for it in Crossref (`bib_match`),
 and each reference's text as the paper prints it (`ref_text`, by text_id).
+With a check that kept repo_check's `repo_metadata` (the SURF server keeps it
+from 2026-12-15), also the licence each linked repository states
+(`licences`, by repository address; null for a repository without one).
 make_preprint_crates.R reads it.
 
 With --full-text, each file also holds every text of the paper by its
@@ -79,6 +82,13 @@ def paper_of(d, full_text=False):
     # them: where each file and its repository are, for the crate
     listed = ((d.get("modules") or {}).get("repo_check") or {}).get("table") or []
     files = [{k: r.get(k) for k in FILE_FIELDS} for r in listed if isinstance(r, dict)]
+    # the licence each repository states, as repo_check read it; left out
+    # for a check that did not keep repo_metadata, so that
+    # make_preprint_crates.R then uses the table repo_licences.R writes
+    meta = ((d.get("modules") or {}).get("repo_check") or {}).get("repo_metadata")
+    licences = ({r["repo_url"]: (r.get("license") or None) for r in meta
+                 if isinstance(r, dict) and r.get("repo_url")}
+                if isinstance(meta, list) else None)
     return {
         "title": clean(pre.get("title")) or clean(info.get("title")),
         "doi": doi or None,
@@ -89,6 +99,7 @@ def paper_of(d, full_text=False):
         "bib_match": [m for m in paper.get("bib_match") or [] if isinstance(m, dict)],
         "ref_text": ref_text,
         "files": files,
+        **({"licences": licences} if licences is not None else {}),
         **({"full_text": {str(t["text_id"]): t.get("text") for t in paper.get("text") or []
                           if isinstance(t, dict) and t.get("text_id") is not None}}
            if full_text else {}),

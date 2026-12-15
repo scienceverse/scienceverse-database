@@ -22,11 +22,13 @@
 # With <worker> and <workers> (say 1 3, 2 3, 3 3), the run does every third
 # preprint, so several runs can share the work.
 #
-# The licences the repositories state are read from the table
-# scripts/repo_licences.R writes (REPO_LICENCES, by default
-# work/repo_licences.csv) and given to repo_file_metadata(licence = ), with
-# metacheck 0.5.2.28 or later; a GitHub repository's LICENSE file metacheck
-# finds itself.
+# The licences the repositories state are given to
+# repo_file_metadata(licence = ), with metacheck 0.5.2.28 or later: those
+# repo_check read in the report site's check (the details' `licences`,
+# preprint_papers.py; kept from 2026-12-15), and for a repository without
+# one there, those of the table scripts/repo_licences.R writes
+# (REPO_LICENCES, by default work/repo_licences.csv), for preprints checked
+# before. A GitHub repository's LICENSE file metacheck finds itself.
 #
 # A preprint needs its details file with the paper's full text
 # (preprint_papers.py --full-text): without it, it gets no crate and the log
@@ -110,14 +112,22 @@ checks_current <- function(parts) {
   all(lengths(v) == 1) && new_enough && !any(failed)
 }
 urls_of <- function(p) unique(vapply(p$files %||% list(), function(x) x$repo_url %||% NA_character_, ""))
+# the licence of each repository the check read (the details' `licences`,
+# null for none), else the table's
 licences_of <- function(p) {
   urls <- urls_of(p)
-  stated[intersect(urls, names(stated))]
+  checked <- unlist(p$licences %||% list())
+  checked <- checked[intersect(names(checked), urls)]
+  from_table <- setdiff(intersect(urls, names(stated)), names(checked))
+  c(checked, stated[from_table])
 }
-# A preprint with a repository whose licence repo_licences.R has not looked
-# up yet (a platform it asks, not in the table as answered) waits: it is not
-# written now, nor logged, so a run after the lookup writes it with its
-# licence. Without the table nothing waits. A repository the platform no
+# A preprint with a repository whose licence neither its check read (the
+# details' `licences` name it, also with null for none) nor repo_licences.R
+# has looked up yet (a platform it asks, not in the table as answered) waits:
+# it is not written now, nor logged, so a run after the lookup writes it with
+# its licence. Since the report sites keep repo_check's licences
+# (2026-12-15), only preprints checked before that can wait. Without the
+# table nothing waits. A repository the platform no
 # longer knows ("error": the OSF's 404 for a deleted project, Zenodo's
 # "unfound") counts as looked up, with no licence: asking again does not
 # change that, and its preprint would otherwise wait for ever.
@@ -128,7 +138,7 @@ licence_pending <- function(p) {
   if (is.null(looked_up)) return(FALSE)
   urls <- urls_of(p)
   urls <- urls[!is.na(urls) & grepl(asked_platform, tolower(urls))]
-  any(!urls %in% looked_up)
+  any(!urls %in% c(looked_up, names(p$licences)))
 }
 # a preprint's details: <papers folder>/<id>.json (preprint_papers.py), NULL without one
 paper_details <- function(id) {
