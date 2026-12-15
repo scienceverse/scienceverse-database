@@ -45,7 +45,7 @@
     // variables
     level: 0, type: 0, role: 0, concept: 0, unit: 0, shape: 0, hasCodes: false, hasLabel: false,
     minN: null, mLo: null, mHi: null,
-    // scales: named instruments or sets without a name
+    // scales: named instruments, sets named after a topic, or sets without a name
     scKind: "",
   };
   const PAGE = { studies: 50, vars: 100, code: 30, refs: 50, scales: 50 };
@@ -143,8 +143,10 @@
     scales: "Search scale names, items and answers: a word whole, panas* as a prefix, \"strongly agree\" as a phrase",
   };
 
+  // (asked of the server each time, so that the index's files are of one
+  // build of the site: GitHub Pages lets a browser keep them 10 minutes)
   async function getJSON(url) {
-    const r = await fetch(url);
+    const r = await fetch(url, { cache: "no-cache" });
     if (!r.ok) throw new Error(`${url}: ${r.status}`);
     return r.json();
   }
@@ -393,22 +395,30 @@
   }
   // A database of the index that the page queries in the browser (the code,
   // the scales), as its file `cfgUrl` describes: `open()` starts its worker
-  // (and runs `onOpen` with it once), `query()` runs a query. The worker
-  // fetches the database's pages with synchronous requests, which a passing
-  // network error ends without a retry; then the query is run again, up to
-  // twice, with a new worker. A failed opening is not kept, so the next
-  // query tries again.
+  // (and runs `onOpen` with it once), `query()` runs a query, `config()`
+  // gives the description it was opened with. Its chunks have new names at
+  // each build of the site (build_code_db.py content_tag()), so a page opened
+  // before a build finds them gone rather than reading the new database's
+  // pages mixed with the old. The worker fetches the chunks with synchronous
+  // requests, which a passing network error ends without a retry, and a
+  // worker whose read failed cannot be used again. So after a failed
+  // download the description is fetched again: when it names other chunks,
+  // the site was rebuilt and the page must be reloaded (its list of studies
+  // is the old one too); else the query is run again, up to twice, with a
+  // new worker. A failed opening is not kept, so the next query tries again.
   function sqlDb(cfgUrl, onOpen) {
-    let db = null, loading = null;
+    let db = null, loading = null, cfg = null;
     async function open() {
       if (db) return db;
       if (!loading) loading = (async () => {
-        const cfg = await getJSON(cfgUrl);
+        const c = await getJSON(cfgUrl);
+        if (cfg && c.urlPrefix !== cfg.urlPrefix) throw new Error(UPDATED);
         await loadScript("vendor/sql.js-httpvfs/index.js");
-        const config = Object.assign({}, cfg, { urlPrefix: new URL(cfg.urlPrefix, location.href).href });
+        const config = Object.assign({}, c, { urlPrefix: new URL(c.urlPrefix, location.href).href });
         const worker = await window.createDbWorker([{ from: "inline", config }],
           new URL("vendor/sql.js-httpvfs/sqlite.worker.js", location.href).href,
           new URL("vendor/sql.js-httpvfs/sql-wasm.wasm", location.href).href);
+        cfg = c;
         if (onOpen) await onOpen(worker);
         db = worker;
         return worker;
@@ -421,13 +431,22 @@
         try {
           return await (await open()).db.query(sql, args);
         } catch (e) {
-          if (attempt >= 2 || !/Failed to load|NetworkError|network/i.test(String(e && e.message || e))) throw e;
+          const msg = String(e && e.message || e);
+          if (msg === UPDATED || !/doXHR|Couldn't load|Failed to load|NetworkError|network/i.test(msg)) throw e;
           db = null; loading = null;
+          const now = await getJSON(cfgUrl).catch(() => null);
+          if (now && cfg && now.urlPrefix !== cfg.urlPrefix) throw new Error(UPDATED);
+          if (attempt >= 2) throw e;
         }
       }
     }
-    return { open, query };
+    async function config() { await open(); return cfg; }
+    return { open, query, config };
   }
+  const UPDATED = "The site was updated while this page was open; reload the page to search again.";
+  // the message for a failed search: the site's update as it is, else `what`
+  // with the error
+  const failed = (what, e) => (e && e.message === UPDATED ? esc(UPDATED) : `${what} (${esc(e && e.message || e)}).`);
   const codeDb = sqlDb("data/code/code.json", async (worker) => {
     const langs = await worker.db.query("SELECT lang, count(*) AS n FROM files GROUP BY lang ORDER BY n DESC");
     $("code-lang").innerHTML = '<option value="">Every language</option>' + langs.map((l) => `<option value="${esc(l.lang)}">${esc(l.lang)} (${fmtInt(l.n)})</option>`).join("");
@@ -470,7 +489,8 @@
   async function textOf(block, part) {
     if (!blockCache[block]) blockCache[block] = (async () => {
       if (!window.fzstd) await loadScript("vendor/fzstd/index.js");
-      const cfg = await getJSON("data/code/code.json");
+      // (the blocks of the database the results came from)
+      const cfg = await codeDb.config();
       const r = await fetch(`${cfg.blocks}${block}.zst`);
       if (!r.ok) throw new Error(`block ${block}: ${r.status}`);
       const raw = window.fzstd.decompress(new Uint8Array(await r.arrayBuffer()));
@@ -525,7 +545,7 @@
     } catch (e) {
       if (seq !== codeSeq) return;
       $("count").textContent = "";
-      $("results").innerHTML = `<div class="empty">The search could not be run (${esc(e.message || e)}).</div>`;
+      $("results").innerHTML = `<div class="empty">${failed("The search could not be run", e)}</div>`;
       return;
     }
     if (seq !== codeSeq) return;
@@ -537,7 +557,7 @@
       files = await codeQuery(`SELECT text, study, sid, path, lang, block, part FROM files WHERE text IN (${ids.map(() => "?").join(",")})`, ids);
     } catch (e) {
       if (seq !== codeSeq) return;
-      $("results").innerHTML = `<div class="empty">The search could not be run (${esc(e.message || e)}).</div>`;
+      $("results").innerHTML = `<div class="empty">${failed("The search could not be run", e)}</div>`;
       return;
     }
     if (seq !== codeSeq) return;
@@ -662,41 +682,48 @@
     const q = ftsQuery(S.q.trim());
     const cond = [], args = [];
     // (an instrument's name is one from the paper or metacheck's list; a name
-    // made of the words the column names begin with is not one)
+    // made of the words the column names begin with is not one, nor a topic:
+    // what the paper says is measured)
     if (S.scKind === "named") cond.push("instrument IS NOT NULL");
-    if (S.scKind === "unnamed") cond.push("instrument IS NULL");
+    if (S.scKind === "topic") cond.push("name_source = 'topic'");
+    if (S.scKind === "unnamed") cond.push("instrument IS NULL AND name_source IS NOT 'topic'");
     if (S.src) { cond.push("src = ?"); args.push(S.src); }
     if (q) { cond.push("scale_id IN (SELECT rowid FROM scale_text WHERE scale_text MATCH ?)"); args.push(q); }
     const where = cond.length ? " WHERE " + cond.join(" AND ") : "";
     $("count").textContent = "Searching the scales …";
     let cfg, tot, groups, rows;
     try {
-      cfg = await getJSON("data/scales/scales.json");
-      // an instrument is one group, with all its versions (group_key); a set
-      // without an instrument's name is a group of its own
+      // an instrument is one group, with all its versions (group_key), and so
+      // is a topic; a set without a name is a group of its own
       // (a scale counts once per data file: its occasions in one file are one)
       tot = (await scalesDb.query(`SELECT count(DISTINCT study || '|' || ifnull(data_file, '') || '|' || group_key) AS n, count(DISTINCT group_key) AS g,
-        count(DISTINCT CASE WHEN instrument IS NOT NULL THEN group_key END) AS named FROM scales${where}`, args))[0];
-      groups = await scalesDb.query(`SELECT group_key AS k, max(instrument) AS gname, count(DISTINCT study) AS ns
-        FROM scales${where} GROUP BY group_key ORDER BY ns DESC, gname IS NULL, gname LIMIT ${S.limit}`, args);
+        count(DISTINCT CASE WHEN instrument IS NOT NULL THEN group_key END) AS named,
+        count(DISTINCT CASE WHEN name_source = 'topic' THEN group_key END) AS topics FROM scales${where}`, args))[0];
+      groups = await scalesDb.query(`SELECT group_key AS k, max(instrument) AS gname, count(DISTINCT study) AS ns,
+        max(CASE WHEN name_source = 'topic' THEN name END) AS tname
+        FROM scales${where} GROUP BY group_key ORDER BY ns DESC, gname IS NULL, tname IS NULL, gname, tname LIMIT ${S.limit}`, args);
       rows = groups.length ? await scalesDb.query(`SELECT * FROM scales${where}${where ? " AND" : " WHERE"}
         group_key IN (${groups.map(() => "?").join(",")}) ORDER BY scale_id`, args.concat(groups.map((g) => g.k))) : [];
+      // (the description of the database the counts came from)
+      cfg = await scalesDb.config();
     } catch (e) {
       if (seq !== scalesSeq) return;
       $("count").textContent = "";
-      $("results").innerHTML = `<div class="empty">The scales could not be searched (${esc(e.message || e)}).</div>`;
+      $("results").innerHTML = `<div class="empty">${failed("The scales could not be searched", e)}</div>`;
       return;
     }
     if (seq !== scalesSeq || S.tab !== "scales") return;
     const dl = cfg.download || {};
-    $("count").innerHTML = `${fmtInt(tot.n)} of ${fmtInt(cfg.scales)} scales; ${fmtInt(tot.named)} named instrument${tot.named === 1 ? "" : "s"}, ${fmtInt(tot.g - tot.named)} set${tot.g - tot.named === 1 ? "" : "s"} without an instrument's name`
+    const unnamed = tot.g - tot.named - tot.topics;
+    $("count").innerHTML = `${fmtInt(tot.n)} of ${fmtInt(cfg.scales)} scales; ${fmtInt(tot.named)} named instrument${tot.named === 1 ? "" : "s"}, ${tot.topics ? `${fmtInt(tot.topics)} named after a topic, ` : ""}${fmtInt(unnamed)} set${unnamed === 1 ? "" : "s"} without a name`
       // the whole database, and every OpenScales record, for download
       + (cfg.scales && dl.sqlite ? ` · download all: <a href="${esc(dl.sqlite)}" download>SQLite</a>, <a href="${esc(dl.jsonl)}" download>JSON lines</a>` : "");
     if (!tot.n) { $("results").innerHTML = '<div class="empty">No scale matches.</div>'; return; }
     const byGroup = {};
     rows.forEach((r) => (byGroup[r.group_key] = byGroup[r.group_key] || []).push(r));
     const row = (r) => {
-      const c = crates[r.study];
+      // (a study the page's list does not have: the database is of a newer build)
+      const c = crates[r.study] || { t: r.study_id, id: r.study_id };
       // the name this study's scale has, when it is another version or a
       // subscale of the instrument the group shows
       const own = r.instrument && r.name && r.name !== r.instrument ? `<div class="muted" style="font-size:12px">${esc(r.name)}</div>` : "";
@@ -713,9 +740,10 @@
       const first = rs[0] || {};
       // (a set named only from the words its column names begin with has no
       // instrument's name; those words are shown beside its items)
-      const words = !g.gname && first.name ? ` <span class="muted" style="font-size:12px">(column words: ${esc(first.name)})</span>` : "";
-      const title = g.gname ? esc(g.gname) : `<span class="muted">No name:</span> ${itemList(first.items, 6)}${words}`;
-      const labels = !g.gname && first.labels ? `<div class="ref-m">${cut(first.labels)}</div>` : "";
+      const words = !g.gname && !g.tname && first.name ? ` <span class="muted" style="font-size:12px">(column words: ${esc(first.name)})</span>` : "";
+      const title = g.gname ? esc(g.gname) : g.tname ? `<span class="muted">Topic:</span> ${esc(g.tname)}`
+        : `<span class="muted">No name:</span> ${itemList(first.items, 6)}${words}`;
+      const labels = !g.gname && !g.tname && first.labels ? `<div class="ref-m">${cut(first.labels)}</div>` : "";
       // (the answers as the first data file with labelled answers gives them)
       const withAnswers = rs.find((r) => r.answers);
       const answers = withAnswers ? `<div class="ref-m">Answers: ${cut(withAnswers.answers)}</div>` : "";
@@ -989,6 +1017,7 @@
     const fname = (i) => (i != null && files[i] ? base(files[i].p) : "");
     const NS = { manuscript: "the paper", matched: "metacheck's list of instruments", dictionary: "metacheck's list of instruments",
       task_matched: "metacheck's list of tasks", self_generated: "a language model", column_names: "its column names",
+      topic: "the paper, after a topic (what it measures), not an instrument",
       unnamed_block: "", codebook: "the codebook" };
     const ev = (e) => e.source === "score column"
       ? `stored score <span class="mono">${esc(e.column || "")}</span>: ${esc(e.text || "")}`
