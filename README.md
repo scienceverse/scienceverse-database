@@ -209,6 +209,29 @@ gh secret set PCLOUD_HOST -R scienceverse/scienceverse-database
 
 `gh secret set` asks you for the value, so it does not end up in your shell history. Never commit a key, or paste it in an issue. If you want to build locally from pCloud's API instead of the drive, set the two keys as environment variables for that run only.
 
+## R functions for the server and the database
+
+`R/scienceverse_tools.R` is one file of plain R functions (not a package) for what we do by hand: send papers to metacheck's SURF server, work slowly through a whole corpus, run the checks that ask a language model again on the SURF GPU, and search this database. Load it with `source("R/scienceverse_tools.R")` from a clone, or from its raw address on GitHub. The top of the file lists every function. In short:
+
+```r
+source("R/scienceverse_tools.R")
+res <- sv_check(metacheck::demopaper(), modules = "stat_check")   # one paper, wait for the result
+
+# a corpus of scienceverse/papers, a few papers at a time and only when the
+# server has room; start it again and it continues where it stopped
+sv_queue_corpus("collabra", run_code = TRUE)
+sv_queue_status("corpus_runs/collabra"); sv_results("corpus_runs/collabra")
+
+# power and ethics_check again, on this computer, with the GPU's model
+sv_gpu(); gpu_start(); gpu_connect()
+sv_llm_pass(metacheck::papers_load("collabra", cache = TRUE), "corpus_runs/collabra")
+gpu_stop()
+
+sv_studies_using("lme4"); sv_studies_measuring("anxiety"); sv_studies_citing("10.1177/2515245918770963")
+```
+
+A queue sends a paper as metacheck read it (as bibr JSON), so the server does not convert it again. By default it leaves out the checks that ask a language model, because the server uses a small model for them. The server and the search API need no key; your own keys are only sent when you ask (`use_my_keys = TRUE`).
+
 ## Running it on your own computer
 
 You need Python 3.9 or newer, and `pip install zstandard`. All other Python modules come with Python. If you also want to write RO-Crates, you need R with metacheck.
