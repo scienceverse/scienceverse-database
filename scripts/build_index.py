@@ -661,6 +661,8 @@ def read_crate(path, local_file, code_file=None):
             "ns": e.get("metacheck:nameSource"),
             "std": e.get("metacheck:standardName"),
             "conf": e.get("metacheck:nameConfidence"),
+            # the name the paper gives the task, for a task whose files give none
+            "pn": e.get("metacheck:nameInPaper") if isinstance(e.get("metacheck:nameInPaper"), str) else None,
             "url": same if isinstance(same, str) else (ref_ids(same) or [None])[0],
             "sw": e.get("metacheck:software"),
             "prog": decode((ref_ids(e.get("metacheck:program")) or [None])[0])
@@ -773,6 +775,14 @@ def read_crate(path, local_file, code_file=None):
         "metacheck": m.group(1) if m else None,
         "files": files, "variables": variables, "study": study, "code": code,
         "nrefs": len(refs) or None, "scales": scales or None, "tasks": tasks or None,
+        # the tasks the paper names (metacheck:tasksNamedInPaper), also those
+        # that no file could be tied to: name, sentences that have it, whether
+        # it is in metacheck's list of tasks, and its page there
+        "ptasks": [scrub({"name": x.get("name"), "n": x.get("metacheck:sentences"),
+                          "in": 1 if x.get("metacheck:inTaskList") else None,
+                          "url": x.get("sameAs") if isinstance(x.get("sameAs"), str) else None})
+                   for x in root.get("metacheck:tasksNamedInPaper") or []
+                   if isinstance(x, dict) and isinstance(x.get("name"), str)] or None,
     })
     return summary, detail, refs
 

@@ -98,7 +98,7 @@ CREATE TABLE scale_items (
 CREATE TABLE tasks (
   task_id INTEGER PRIMARY KEY, study_id TEXT, file_id INTEGER, data_file TEXT,
   n_files INTEGER, name TEXT, name_source TEXT, standard_name TEXT,
-  name_confidence TEXT, standard_url TEXT, software TEXT, program TEXT,
+  name_confidence TEXT, name_in_paper TEXT, standard_url TEXT, software TEXT, program TEXT,
   n_participants INTEGER, trials_median REAL, trials_min REAL, trials_max REAL,
   practice_trials REAL, n_blocks REAL, n_stimuli REAL, n_response_options REAL,
   participant_variable TEXT, rt_variable TEXT, accuracy_variable TEXT,
@@ -127,7 +127,7 @@ FTS = [
     ("studies_fts", "studies", "rowid", ["title", "authors", "keywords", "description", "doi"]),
     ("variables_fts", "variables", "variable_id", ["name", "label", "question", "value_codes"]),
     ("scales_fts", "scales", "scale_id", ["name", "instrument", "code", "abbreviation", "items", "answers"]),
-    ("tasks_fts", "tasks", "task_id", ["name", "standard_name", "software", "rt_variable", "accuracy_variable",
+    ("tasks_fts", "tasks", "task_id", ["name", "standard_name", "name_in_paper", "software", "rt_variable", "accuracy_variable",
                                        "condition_variable", "conditions"]),
     ("works_fts", "works", "work_id", ["title", "authors", "journal", "doi"]),
     ("code_texts_fts", "code_texts", "code_text_id", ["text"]),
