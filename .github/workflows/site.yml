@@ -11,6 +11,9 @@
 # pCloud hash, so a run downloads only the crates that are new or changed.
 # The same run writes the search API's database (scripts/build_api_db.py) and
 # puts it, compressed, on the release "api-database", replacing the last one.
+# It also puts the code search (data/code/) in one packed file on the release
+# "code-index", from which the EOSC computer copies it to its public storage
+# (scienceverse/snapshots, registries/eosc/site_code.sh).
 name: Build and publish the site
 
 on:
@@ -70,6 +73,17 @@ jobs:
           du -sh _site
           ls -l api || true
 
+      # The code search in one packed file, for the release "code-index"
+      # (below), with its description code.json as built (addresses relative
+      # to the site's root).
+      - name: Pack the code search
+        continue-on-error: true
+        run: |
+          mkdir -p codepack
+          tar -C _site/data -czf codepack/code-index.tar.gz code
+          (cd codepack && sha256sum code-index.tar.gz > code-index.tar.gz.sha256)
+          ls -l codepack
+
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -116,3 +130,18 @@ jobs:
             --notes "scienceverse.sqlite.gz: every study, file, variable, scale, code file and reference of the Scienceverse Database in one SQLite file, made each night with the site (scripts/build_api_db.py describes its tables). scienceverse.sqlite.gz.sha256: its checksum."
           gh release upload api-database api/scienceverse.sqlite.gz --clobber
           gh release upload api-database api/scienceverse.sqlite.gz.sha256 --clobber
+
+      # The code search on its release, as the API database: the checksum
+      # file goes up last, and the EOSC computer takes the packed file only
+      # when the two agree.
+      - name: Put the code search on its release
+        if: always() && hashFiles('codepack/code-index.tar.gz.sha256') != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view code-index >/dev/null 2>&1 || gh release create code-index \
+            --title "Code search" --latest=false \
+            --notes "code-index.tar.gz: the website's code search (data/code/: the full-text index of every study's code in chunks, the texts in blocks, and code.json), made each night with the site (scripts/build_code_db.py describes it). The EOSC computer copies it to its public storage, from which the website reads it. code-index.tar.gz.sha256: its checksum."
+          gh release upload code-index codepack/code-index.tar.gz --clobber
+          gh release upload code-index codepack/code-index.tar.gz.sha256 --clobber
