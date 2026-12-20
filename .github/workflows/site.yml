@@ -1,4 +1,5 @@
-# Builds the search index from the RO-Crates on pCloud (scripts/build_index.py)
+# Writes the code.jsonl.gz files pCloud is missing (scripts/pcloud_code.py), then
+# builds the search index from the RO-Crates on pCloud (scripts/build_index.py)
 # and publishes it with the website (site/) on GitHub Pages. The index is not
 # committed: each run makes it anew, from the crates pCloud has then.
 #
@@ -45,6 +46,16 @@ jobs:
           path: .crate_cache
           key: crates-${{ github.run_id }}
           restore-keys: crates-
+
+      # code.jsonl.gz for each study whose files.zip is newer than it (or that
+      # has none), so tonight's code search has it; at most 30 minutes, the
+      # rest the next night. A fault here never holds the site back.
+      - name: Write the missing code.jsonl.gz files on pCloud
+        continue-on-error: true
+        env:
+          PCLOUD_TOKEN: ${{ secrets.PCLOUD_TOKEN }}
+          PCLOUD_HOST: ${{ secrets.PCLOUD_HOST }}
+        run: python3 scripts/pcloud_code.py --minutes 30
 
       - name: Build the index
         env:
