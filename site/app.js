@@ -35,6 +35,8 @@
     if (src === "researchbox") return { href: `https://researchbox.org/${encodeURIComponent(key)}`, label: "ResearchBox" };
     // a Psychological Science article: its id is the DOI's suffix (10.1177/...)
     if (src === "psychsci") return { href: `https://doi.org/10.1177/${encodeURIComponent(key)}`, label: "Article" };
+    // a Journal of Cognition article: its id is the DOI's suffix (10.5334/joc.N)
+    if (src === "joc") return { href: `https://doi.org/10.5334/${encodeURIComponent(key)}`, label: "Article" };
     return null;
   }
 
