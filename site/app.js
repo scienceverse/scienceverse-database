@@ -722,11 +722,8 @@
       return;
     }
     if (seq !== scalesSeq || S.tab !== "scales") return;
-    const dl = cfg.download || {};
     const unnamed = tot.g - tot.named - tot.topics;
-    $("count").innerHTML = `${fmtInt(tot.n)} of ${fmtInt(cfg.scales)} scales; ${fmtInt(tot.named)} named instrument${tot.named === 1 ? "" : "s"}, ${tot.topics ? `${fmtInt(tot.topics)} named after a topic, ` : ""}${fmtInt(unnamed)} set${unnamed === 1 ? "" : "s"} without a name`
-      // the whole database, and every OpenScales record, for download
-      + (cfg.scales && dl.sqlite ? ` · download all: <a href="${esc(dl.sqlite)}" download>SQLite</a>, <a href="${esc(dl.jsonl)}" download>JSON lines</a>` : "");
+    $("count").innerHTML = `${fmtInt(tot.n)} of ${fmtInt(cfg.scales)} scales; ${fmtInt(tot.named)} named instrument${tot.named === 1 ? "" : "s"}, ${tot.topics ? `${fmtInt(tot.topics)} named after a topic, ` : ""}${fmtInt(unnamed)} set${unnamed === 1 ? "" : "s"} without a name`;
     if (!tot.n) { $("results").innerHTML = '<div class="empty">No scale matches.</div>'; return; }
     const byGroup = {};
     rows.forEach((r) => (byGroup[r.group_key] = byGroup[r.group_key] || []).push(r));
