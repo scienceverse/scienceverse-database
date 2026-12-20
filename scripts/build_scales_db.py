@@ -1,6 +1,6 @@
 """The database of the scales metacheck found in the studies' data files,
 which the website queries in the browser, as it queries the code
-(build_code_db.py), and which can be downloaded whole.
+(build_code_db.py). It is not offered for download in one file.
 
 build(rows, out_dir) writes, in out_dir:
   scales.<h>.sqlite3.000.png, ... the database, cut into chunks of CHUNK
@@ -8,10 +8,6 @@ build(rows, out_dir) writes, in out_dir:
                                 search needs (.png and <h>, the content tag: see
                                 build_code_db.py)
   scales.json                   how the website opens it
-  openscales.sqlite.gz          the same database in one file, for download
-  openscales.jsonl.gz           every scale in a data file, one line each: its
-                                study, the data file, what metacheck found in
-                                that file, and its OpenScales record
 `rows` is a list of (study index in crates.json, the study's detail as
 build_index.read_crate() gives it, the scale's place in the detail's scales,
 the scale, its OpenScales record or None).
@@ -52,11 +48,9 @@ The full OpenScales records are kept apart, as data/osd/<study>/<code>.osd
 (build_index.copy_osd()), and fetched only when one is opened, as the code's
 texts are kept apart in blocks.
 """
-import gzip
 import json
 import os
 import re
-import shutil
 import sqlite3
 
 from build_code_db import chunk_file, remove_chunks
@@ -185,6 +179,8 @@ def scale_labels(d, k):
 def build(rows, out_dir):
     os.makedirs(out_dir, exist_ok=True)
     remove_chunks(out_dir, "scales")
+    # (the database in one file and the scales as JSON lines, which earlier
+    # builds wrote for download)
     for f in os.listdir(out_dir):
         if f.startswith("openscales."):
             os.remove(os.path.join(out_dir, f))
@@ -207,7 +203,6 @@ def build(rows, out_dir):
     con.execute("CREATE VIRTUAL TABLE scale_text USING fts5(text, content = '', "
                 "tokenize = \"unicode61 tokenchars '_'\")")
 
-    jsonl = gzip.open(os.path.join(out_dir, "openscales.jsonl.gz"), "wt", encoding="utf-8", compresslevel=9)
     seen = set()
     # a scale counts once per data file: its occasions in one file are one scale
     uses = set()
@@ -249,10 +244,6 @@ def build(rows, out_dir):
                         + [t for t in wording.values() if t] + [t for _, t in answers]
                         + [os.path.basename(x["data_file"] or "")])
         con.execute("INSERT INTO scale_text (rowid, text) VALUES (?, ?)", (scale_id, text))
-        line = {"study_id": d.get("id"), "source": d.get("src_label"), "title": d.get("title"),
-                "doi": d.get("doi"), "url": d.get("url"), **x, "osd": rec}
-        jsonl.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
-    jsonl.close()
     # what the Scales tab counts and groups by, and filters on (app.js
     # renderScales), in one index, so that its first view reads the index and
     # not every row with its long labels
@@ -266,13 +257,10 @@ def build(rows, out_dir):
     con.close()
 
     size = os.path.getsize(db_path)
-    with open(db_path, "rb") as src, gzip.open(os.path.join(out_dir, "openscales.sqlite.gz"), "wb", compresslevel=9) as dst:
-        shutil.copyfileobj(src, dst)
     name, parts = chunk_file(db_path, "scales", out_dir)
     config = {"serverMode": "chunked", "requestChunkSize": PAGE * 4, "databaseLengthBytes": size,
               "serverChunkSize": CHUNK, "urlPrefix": f"data/scales/{name}", "suffixLength": 3,
-              "urlSuffix": SUFFIX, "scales": len(uses), "studies": len(seen),
-              "download": {"sqlite": "data/scales/openscales.sqlite.gz", "jsonl": "data/scales/openscales.jsonl.gz"}}
+              "urlSuffix": SUFFIX, "scales": len(uses), "studies": len(seen)}
     with open(os.path.join(out_dir, "scales.json"), "w", encoding="utf-8") as f:
         json.dump(config, f)
     print(f"scales database: {len(uses)} scales ({len(rows)} with occasions apart) of {len(seen)} studies; {size / 1e6:.1f} MB in {parts} chunks",
