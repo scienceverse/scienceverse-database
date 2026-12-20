@@ -15,7 +15,7 @@ Database tables:
   studies(study, study_id, src, source, title, doi, url)
         one row per study with tasks; `study` is its place in crates.json
   tasks(task_id, study, study_id, src, data_file, n_files, name, name_source,
-        standard_name, name_confidence, standard_url, software, program,
+        standard_name, name_confidence, name_in_paper, standard_url, software, program,
         n_participants, trials_median, trials_min, trials_max,
         practice_trials, n_blocks, n_stimuli, n_response_options,
         participant_variable, rt_variable, accuracy_variable,
@@ -27,18 +27,25 @@ Database tables:
         program, a column that names the task, or the names of its files),
         `standard_name` its name in metacheck's list of tasks (the Cognitive
         Atlas with additions), for a task that has one, with the list's page
-        (`standard_url`). `data_file` is the first of its files and `n_files`
+        (`standard_url`). `name_confidence` says how sure the standard name
+        is: "high" and "medium" for a name in the names of the task's files,
+        "low" for the one task the paper names, given to a task whose files
+        name none. `name_in_paper` is the name the paper gives the task, when
+        the name came from the paper: a standard name, or the paper's own
+        words ("heart rate discrimination task"). `data_file` is the first of its files and `n_files`
         how many it has (mostly one per participant). `conditions` are the
         values of the condition column ("; " between). The means and SDs are
         over participants. `group_key` is the same for every task with one
         standard name, and of its own for a task without one (the tasks of
-        one study that share a name are one group)
+        one study that share the paper's name for them, or else their own
+        name, are one group)
   task_conditions(task_id, position, name, trials_per_participant, rt_mean,
         rt_sd, accuracy_mean, accuracy_sd)
         each condition of a task, with its means over participants
   task_text
         FTS5 without the texts themselves (content=''), rowid = task_id, with
-        the scales' search rules. Its text is the two names, the software,
+        the scales' search rules. Its text is the three names, every task
+        the study's paper names, the software,
         the names of the response time, accuracy and condition columns, the
         conditions and the data file's name; a name with "_" is also given in
         its parts.
@@ -88,6 +95,7 @@ def task_fields(d, t):
     return {"data_file": own[0] if own else None, "n_files": whole(t.get("nf")),
             "name": one(t.get("name")), "name_source": one(t.get("ns")),
             "standard_name": one(t.get("std")), "name_confidence": one(t.get("conf")),
+            "name_in_paper": one(t.get("pn")),
             "standard_url": one(t.get("url")), "software": one(t.get("sw")), "program": one(t.get("prog")),
             "n_participants": whole(t.get("n")), "trials_median": whole(tr.get("median")),
             "trials_min": whole(tr.get("min")), "trials_max": whole(tr.get("max")),
@@ -112,7 +120,7 @@ def task_fields(d, t):
 
 # the columns of the table tasks after task_id, study, study_id and src, in order
 TASK_COLUMNS = ["data_file", "n_files", "name", "name_source", "standard_name", "name_confidence",
-                "standard_url", "software", "program", "n_participants", "trials_median", "trials_min",
+                "name_in_paper", "standard_url", "software", "program", "n_participants", "trials_median", "trials_min",
                 "trials_max", "practice_trials", "n_blocks", "n_stimuli", "n_response_options",
                 "participant_variable", "rt_variable", "accuracy_variable", "condition_variable",
                 "conditions", "rt_mean", "rt_sd", "rt_unit", "accuracy_mean", "accuracy_sd",
@@ -126,10 +134,13 @@ def task_values(x):
 
 
 def group_key(study, task_id, x):
-    """What the tasks shown together share: a standard name, else the task's
-    own name within its study, else nothing."""
+    """What the tasks shown together share: a standard name, else within
+    their study the paper's name for them, else their own name, else
+    nothing."""
     if x["standard_name"]:
         return "n:" + x["standard_name"].lower()
+    if x["name_in_paper"]:
+        return f"p:{study}:{x['name_in_paper'].lower()}"
     return f"o:{study}:{x['name'].lower()}" if x["name"] else f"u:{task_id}"
 
 
@@ -145,7 +156,7 @@ def build(rows, out_dir):
           title TEXT, doi TEXT, url TEXT);
         CREATE TABLE tasks (task_id INTEGER PRIMARY KEY, study INTEGER, study_id TEXT, src TEXT,
           data_file TEXT, n_files INTEGER, name TEXT, name_source TEXT, standard_name TEXT,
-          name_confidence TEXT, standard_url TEXT, software TEXT, program TEXT,
+          name_confidence TEXT, name_in_paper TEXT, standard_url TEXT, software TEXT, program TEXT,
           n_participants INTEGER, trials_median REAL, trials_min REAL, trials_max REAL,
           practice_trials REAL, n_blocks REAL, n_stimuli REAL, n_response_options REAL,
           participant_variable TEXT, rt_variable TEXT, accuracy_variable TEXT,
@@ -171,8 +182,12 @@ def build(rows, out_dir):
                     [task_id, study, d.get("id"), d.get("src")] + task_values(x) + [group_key(study, task_id, x)])
         con.executemany("INSERT INTO task_conditions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                         [(task_id,) + c for c in x["condition_rows"]])
-        names = [x["name"] or "", x["standard_name"] or "", x["software"] or "", x["rt_variable"] or "",
-                 x["accuracy_variable"] or "", x["condition_variable"] or ""] + x["conditions"]
+        # (every task the paper names: a search for "visual search" finds the
+        # tasks of a study whose files are called "sbj1")
+        in_paper = [p["name"] for p in d.get("ptasks") or [] if isinstance(p.get("name"), str)]
+        names = [x["name"] or "", x["standard_name"] or "", x["name_in_paper"] or "", x["software"] or "",
+                 x["rt_variable"] or "", x["accuracy_variable"] or "", x["condition_variable"] or ""] \
+            + x["conditions"] + in_paper
         text = " ".join(names + [n.replace("_", " ") for n in names if "_" in n]
                         + [os.path.basename(x["data_file"] or "")])
         con.execute("INSERT INTO task_text (rowid, text) VALUES (?, ?)", (task_id, text))
