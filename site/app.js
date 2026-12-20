@@ -815,7 +815,7 @@
     }
     if (seq !== tasksSeq || S.tab !== "tasks") return;
     const unnamed = tot.g - tot.named;
-    $("count").innerHTML = `${fmtInt(tot.n)} of ${fmtInt(cfg.tasks)} tasks; ${fmtInt(tot.named)} named task${tot.named === 1 ? "" : "s"}, ${fmtInt(unnamed)} without a name`;
+    $("count").innerHTML = `${fmtInt(tot.n)} of ${fmtInt(cfg.tasks)} tasks in ${fmtInt(tot.g)} group${tot.g === 1 ? "" : "s"}: ${fmtInt(tot.named)} named, ${fmtInt(unnamed)} without a name`;
     if (!tot.n) { $("results").innerHTML = '<div class="empty">No task matches.</div>'; return; }
     const byGroup = {};
     rows.forEach((r) => (byGroup[r.group_key] = byGroup[r.group_key] || []).push(r));
@@ -823,7 +823,9 @@
       // (a study the page's list does not have: the database is of a newer build)
       const c = crates[r.study] || { t: r.study_id, id: r.study_id };
       // the name the study itself gives the task, under a named task
-      const own = r.standard_name && r.name && r.name.toLowerCase() !== r.standard_name.toLowerCase() ? `<div class="muted" style="font-size:12px">${esc(r.name)}</div>` : "";
+      // (and that the name is the one task the paper names, not one the files give)
+      const own = (r.standard_name && r.name && r.name.toLowerCase() !== r.standard_name.toLowerCase() ? `<div class="muted" style="font-size:12px">${esc(r.name)}</div>` : "")
+        + (r.standard_name && r.name_confidence === "low" ? '<div class="muted" style="font-size:12px">the task its paper names most; the files do not name it</div>' : "");
       return `<tr><td><a href="#/s/${esc(c.id)}">${esc(c.t)}</a>${own}</td>
         <td class="path">${esc(base(r.data_file || ""))}${r.n_files > 1 ? ` <span class="muted">and ${fmtInt(r.n_files - 1)} more</span>` : ""}</td>
         <td>${esc(r.software || "")}</td><td class="n">${r.n_participants != null ? fmtInt(r.n_participants) : ""}</td>
@@ -840,6 +842,8 @@
       // the study gives it, mostly from its files, is shown beside them)
       const called = !g.gname && first.name ? ` <span class="muted" style="font-size:12px">(called ${esc(first.name)} in the study${first.name_source ? `, from ${esc(first.name_source)}` : ""})</span>` : "";
       const title = g.gname ? esc(g.gname) + (g.gurl ? ` <a href="${esc(g.gurl)}" target="_blank" rel="noopener" style="font-size:12px">in the list of tasks</a>` : "")
+        // (the paper's own name for the task, which the list of tasks does not have)
+        : first.name_in_paper ? `<span class="muted">Named in the paper:</span> ${esc(first.name_in_paper)}${called}`
         : `<span class="muted">No name:</span> <span class="mono">${esc(cols.slice(0, 6).join(", "))}</span>${called}`;
       const table = `<div class="table-wrap"><table>${head}<tbody>${rs.map(row).join("")}</tbody></table></div>`;
       return `<div class="hit work"><div class="ref-t">${title}</div>
@@ -1130,7 +1134,7 @@
           ${anyScale ? '<select class="field" id="cv-scale" aria-label="Scale"><option value="">Every variable</option><option value="in">In a scale</option><option value="free">Rating columns in no scale</option></select>' : ""}
           <span class="muted" id="cv-count"></span>${nParts > 1 ? '<button class="btn" type="button" id="cv-all">Load all variables</button>' : ""}</div><div class="table-wrap" id="cv-table"></div>` : '<p class="muted">No data table of this study was read.</p>'}</section>
       ${scalesSection(scs, files, vs)}
-      ${tasksSection(d.tasks || [], files)}
+      ${tasksSection(d.tasks || [], files, d.ptasks || [])}
       <section><h2>Files</h2><div class="table-wrap"><table><thead><tr><th>Path</th><th>Kind</th><th>Size</th><th>Rows</th><th>Variables</th>${anyKind ? "<th>Each row is</th>" : ""}<th>Get the file</th><th>In the archive</th></tr></thead><tbody>
         ${files.map((f) => `<tr><td class="path">${esc(f.p)}</td><td>${esc(f.k || "")}</td><td class="n">${fmtSize(f.s)}</td>
           <td class="n">${f.n != null ? fmtInt(f.n) : ""}</td><td class="n">${f.v ? fmtInt(f.v) : ""}</td>${anyKind ? `<td>${rowOf(f)}</td>` : ""}<td>${getFile(f, d.url)}</td>
@@ -1219,14 +1223,19 @@
   // files: name and where it came from, files, participants and trials, the
   // response time, accuracy and condition columns, the means over
   // participants, each condition, and the reliability
-  function tasksSection(tks, files) {
-    if (!tks.length) return "";
+  function tasksSection(tks, files, inPaper) {
+    // the tasks the paper names, also when no file could be tied to one
+    const named = inPaper.length ? `<p class="muted">Tasks the paper names: ${inPaper.map((p) =>
+      `${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.name)}</a>` : esc(p.name)}${p.n ? ` (${fmtInt(p.n)} sentence${p.n === 1 ? "" : "s"})` : ""}`).join(", ")}</p>` : "";
+    if (!tks.length) return named ? `<section><h2>Tasks</h2>${named}<p class="muted">No task was found in the study's files.</p></section>` : "";
     const fname = (i) => (i != null && files[i] ? base(files[i].p) : "");
     const st = (x, unit) => (x && x.mean != null ? meanSd(x.mean, x.sd, unit) : "");
     const rowsHtml = tks.map((t) => {
       const rt = t.rt || {}, acc = t.acc || {}, rel = t.rel || {}, tr = t.tr && typeof t.tr === "object" ? t.tr : { median: t.tr };
       const from = t.ns ? `<div class="muted" style="font-size:12px">${t.std ? "called" : "named"} ${t.std && t.name ? `${esc(t.name)} ` : ""}from ${esc(t.ns)}</div>` : "";
-      const name = (t.std ? `${esc(t.std)}${t.url ? ` <a href="${esc(t.url)}" target="_blank" rel="noopener" style="font-size:12px">in the list of tasks</a>` : ""}${t.conf ? `<div class="muted" style="font-size:12px">${esc(t.conf)} confidence</div>` : ""}${from}`
+      const paper = t.pn ? `<div class="muted" style="font-size:12px">${t.conf === "low" ? "the task the paper names most; the files do not name it" : "the paper's name for it"}</div>` : "";
+      const name = (t.std ? `${esc(t.std)}${t.url ? ` <a href="${esc(t.url)}" target="_blank" rel="noopener" style="font-size:12px">in the list of tasks</a>` : ""}${t.conf ? `<div class="muted" style="font-size:12px">${esc(t.conf)} confidence</div>` : ""}${paper}${from}`
+        : t.pn ? `${esc(t.pn)}${paper}${t.name ? `<div style="font-size:12px">${esc(t.name)}</div>` : ""}${from}`
         : `<span class="muted">no name</span>${t.name ? `<div style="font-size:12px">${esc(t.name)}</div>` : ""}${from}`)
         + (t.sw ? `<div class="muted" style="font-size:12px">${esc(t.sw)}${t.prog ? `, program <span class="mono">${esc(base(t.prog))}</span>` : ""}</div>` : "");
       const own = (t.files || []).map(fname).filter(Boolean);
@@ -1246,7 +1255,7 @@
         <td class="n">${st(rt, rt.unit)}</td><td class="n">${st(acc)}</td>
         <td>${relCell}${relCell && rel.method ? `<div class="muted" style="font-size:12px">${esc(rel.method)}</div>` : ""}</td></tr>`;
     }).join("");
-    return `<section><h2>Tasks <span class="muted">(${fmtInt(tks.length)})</span></h2>
+    return `<section><h2>Tasks <span class="muted">(${fmtInt(tks.length)})</span></h2>${named}
       <div class="table-wrap"><table><thead><tr><th>Task</th><th>Files</th><th>Participants</th><th>Trials each</th><th>Columns</th><th>Response time, mean (SD)</th><th>Accuracy, mean (SD)</th><th>Reliability</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>
       <p class="muted" style="font-size:13px;margin:6px 0 0">Found by metacheck in the files with one row per trial. The means and SDs are over participants. A task has a name when the paper or its files name a task of metacheck's list of tasks.</p>
     </section>`;
