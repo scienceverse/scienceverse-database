@@ -334,7 +334,7 @@ A damaged file is shown as a warning and in the run's summary, and the script th
 
 The `.zst` files are JSON compressed with zstd, which the page unpacks with fzstd (<https://github.com/101arrowz/fzstd>, MIT licence, in `site/vendor/fzstd/`). A study's variables are split into parts because some studies are very large: one preprint has 112,964 variables, 139 MB as plain JSON, too much for a browser to read at once.
 
-The build of 20 December 2026 held 4,694 studies, 1,108,923 files, 3,975,183 variables, 128,820 code files (90,870 distinct texts), 202,626 references to 156,759 distinct works, and 12,265 scales in 826 studies. The website with its index (`_site`) took 1,018 MiB (`du -sh`), at the 1 GB that GitHub Pages allows (see [Known problems](#known-problems)).
+The build of 20 December 2026 held 4,694 studies, 1,108,923 files, 3,975,183 variables, 128,820 code files (90,870 distinct texts), 202,626 references to 156,759 distinct works, and 12,265 scales in 826 studies. The website with its whole index (`_site`) took 1.2 GB (`du -sh`) in the last build of 20 December 2026, more than the 1 GB that GitHub Pages allows; without the code search, which is now in the EOSC container, 646 MB; and without the variables as well, also in the EOSC container, 325 MB. That is what is published on Pages.
 
 ### `meta.json`
 
@@ -903,6 +903,6 @@ All descriptions are made automatically, and they miss things and get things wro
 
 ## Known problems
 
-- **The site is at the size limit of GitHub Pages.** The website with its index took 1,018 MiB (about 1.07 GB) in the build of 20 December 2026, while GitHub Pages allows sites of up to 1 GB. The largest parts are the code index and its texts (about 430 MB), `vars.json` and `vars_stats.json` (about 305 MB) and the study pages. As the corpus runs add studies, the site will grow past what Pages accepts.
+- **The site on GitHub Pages grows with every corpus run.** The code search and the variables, most of the site, are read from the EOSC container (see [Where the website reads it](#the-code-search) and [Where the website reads the variables](#where-the-website-reads-the-variables)), so the site on Pages took 325 MB in the last build of 20 December 2026, of the 1 GB allowed. The build prints the size of `_site` (`du -sh`) after building the index and after each packing step, so the run's log shows how close the site is to the limit.
 - **pCloud's copy of a file can differ from the copy on the drive.** A crate can be whole on the computer that wrote it and damaged on pCloud's servers. The left-out report and the download check find these; see [Repairing common failures](#repairing-common-failures).
 - **Browser extensions can break the searches in tests.** In a browser without a window on a computer with extensions, the range requests sometimes fail. Test with `--disable-extensions`. The page itself tries a query again, up to twice, after a network error.
