@@ -47,12 +47,14 @@
     minN: null, mLo: null, mHi: null,
     // scales: named instruments, sets named after a topic, or sets without a name
     scKind: "",
+    // tasks: named tasks, or tasks without a name of the list of tasks
+    tkKind: "",
     // registrations: the registry, the field searched, the kind of study,
     // registered before the start (1, 0 or ""), the years registered, the
     // sample size, and the order
     rgReg: "", rgIn: "", rgKind: "", rgProsp: "", rgY0: null, rgY1: null, rgN0: null, rgN1: null, rgSort: "",
   };
-  const PAGE = { studies: 50, vars: 100, code: 30, refs: 50, scales: 50, regs: 50 };
+  const PAGE = { studies: 50, vars: 100, code: 30, refs: 50, scales: 50, tasks: 50, regs: 50 };
   // the kinds of file in crates.json's "kd", and the numbers packed in vars.json's "a"
   const KINDS = ["data", "code", "documentation", "materials", "output"];
   const TYPES = ["", "numeric", "text", "datetime"];
@@ -131,6 +133,10 @@
       { key: "has", label: "a scale in the data", test: (c) => c.sc > 0 },
       { key: "named", label: "a named instrument", test: (c) => c.scn > 0 },
       { key: "free", label: "rating columns in no scale", test: (c) => c.fr > 0 }] },
+    // the experimental tasks metacheck found in the trial-level data (crates.json "tk", "tkn")
+    { id: "tasks", title: "Tasks", options: [
+      { key: "has", label: "a task in the data", test: (c) => c.tk > 0 },
+      { key: "named", label: "a named task", test: (c) => c.tkn > 0 }] },
     // the works the study's paper cites (crates.json "nr")
     { id: "refs", title: "References", options: [
       { key: "has", label: "a reference list", test: (c) => c.nr > 0 }] },
@@ -145,6 +151,7 @@
     code: "Search the code: lmer, brm*, \"read csv\" …",
     refs: "Search the works the studies cite: title, author, journal, year or DOI",
     scales: "Search scale names, items and answers: a word whole, panas* as a prefix, \"strongly agree\" as a phrase",
+    tasks: "Search task names, software, columns and conditions: a word whole, stroop* as a prefix, \"go nogo\" as a phrase",
     regs: "Search study registrations: titles, conditions, interventions, outcomes, sponsors or a registration number",
   };
 
@@ -190,6 +197,7 @@
     $("tab-code").setAttribute("aria-selected", S.tab === "code");
     $("tab-refs").setAttribute("aria-selected", S.tab === "refs");
     $("tab-scales").setAttribute("aria-selected", S.tab === "scales");
+    $("tab-tasks").setAttribute("aria-selected", S.tab === "tasks");
     $("tab-regs").setAttribute("aria-selected", S.tab === "regs");
     $("facets").hidden = S.tab !== "studies";
     $("layout").classList.toggle("no-facets", S.tab !== "studies");
@@ -197,13 +205,14 @@
     $("f-code").hidden = S.tab !== "code";
     $("f-refs").hidden = S.tab !== "refs";
     $("f-scales").hidden = S.tab !== "scales";
+    $("f-tasks").hidden = S.tab !== "tasks";
     $("f-regs").hidden = S.tab !== "regs";
     // (the sources are those of the studies; the registrations have registries)
     $("src").hidden = S.tab === "code" || S.tab === "regs";
     $("q").placeholder = PLACEHOLDER[S.tab];
     if (S.tab === "studies") renderStudies(); else if (S.tab === "vars") renderVars();
     else if (S.tab === "refs") renderRefs(); else if (S.tab === "scales") renderScales();
-    else if (S.tab === "regs") renderRegs(); else renderCode();
+    else if (S.tab === "tasks") renderTasks(); else if (S.tab === "regs") renderRegs(); else renderCode();
   }
 
   // whether study c matches the search, the source, the file format and every
@@ -265,7 +274,8 @@
           ${c.N != null ? `<span>largest table ${fmtInt(c.N)} rows</span>` : ""}
           ${c.cov != null ? `<span>${c.cov}% labelled</span>` : ""}
           ${c.nr ? `<span>${fmtInt(c.nr)} references</span>` : ""}
-          ${c.sc ? `<span>${fmtInt(c.sc)} scale${c.sc > 1 ? "s" : ""}${c.scn ? `, ${fmtInt(c.scn)} named` : ""}</span>` : ""}</div>
+          ${c.sc ? `<span>${fmtInt(c.sc)} scale${c.sc > 1 ? "s" : ""}${c.scn ? `, ${fmtInt(c.scn)} named` : ""}</span>` : ""}
+          ${c.tk ? `<span>${fmtInt(c.tk)} task${c.tk > 1 ? "s" : ""}${c.tkn ? `, ${fmtInt(c.tkn)} named` : ""}</span>` : ""}</div>
         ${kinds ? `<div class="facts-line">${kinds}</div>` : ""}
       </a>`;
     }).join("") + "</div>" + moreButton(list.length);
@@ -760,6 +770,84 @@
     }).join("") + "</div>" + moreButton(tot.g);
   }
 
+  // ── tasks ───────────────────────────────────────────────────────────────────
+  // every experimental task metacheck found in the studies' trial-level data
+  // files: a database (data/tasks/tasks.sqlite3.000.png, ...;
+  // scripts/build_tasks_db.py), queried as the scales are
+  const tasksDb = sqlDb("data/tasks/tasks.json");
+
+  // a task's response time, accuracy and condition columns, as a list
+  const taskColumns = (r) => [r.rt_variable, r.accuracy_variable, r.condition_variable].filter(Boolean);
+  const meanSd = (m, s, unit) => (m != null ? `${fmtNum(m)}${unit ? " " + esc(unit) : ""}${s != null ? ` <span class="muted">(${fmtNum(s)})</span>` : ""}` : "");
+  const trialsOf = (med, lo, hi) => (med != null ? `${fmtNum(med)}${lo != null && hi != null && lo !== hi ? ` <span class="muted">(${fmtNum(lo)} – ${fmtNum(hi)})</span>` : ""}` : "");
+
+  let tasksSeq = 0;
+  async function renderTasks() {
+    const seq = ++tasksSeq;
+    const q = ftsQuery(S.q.trim());
+    const cond = [], args = [];
+    // (a named task has a name of metacheck's list of tasks; the name a task
+    // has from the study's own files, columns or program is not one)
+    if (S.tkKind === "named") cond.push("standard_name IS NOT NULL");
+    if (S.tkKind === "unnamed") cond.push("standard_name IS NULL");
+    if (S.src) { cond.push("src = ?"); args.push(S.src); }
+    if (q) { cond.push("task_id IN (SELECT rowid FROM task_text WHERE task_text MATCH ?)"); args.push(q); }
+    const where = cond.length ? " WHERE " + cond.join(" AND ") : "";
+    $("count").textContent = "Searching the tasks …";
+    let cfg, tot, groups, rows;
+    try {
+      // a named task is one group, with every study that has it; a task
+      // without a name is a group of its own (with the tasks of its study
+      // that the study gives the same name)
+      tot = (await tasksDb.query(`SELECT count(*) AS n, count(DISTINCT group_key) AS g,
+        count(DISTINCT CASE WHEN standard_name IS NOT NULL THEN group_key END) AS named FROM tasks${where}`, args))[0];
+      groups = await tasksDb.query(`SELECT group_key AS k, max(standard_name) AS gname, max(standard_url) AS gurl,
+        count(DISTINCT study) AS ns, count(*) AS nt
+        FROM tasks${where} GROUP BY group_key ORDER BY gname IS NULL, ns DESC, nt DESC, gname LIMIT ${S.limit}`, args);
+      rows = groups.length ? await tasksDb.query(`SELECT * FROM tasks${where}${where ? " AND" : " WHERE"}
+        group_key IN (${groups.map(() => "?").join(",")}) ORDER BY task_id`, args.concat(groups.map((g) => g.k))) : [];
+      cfg = await tasksDb.config();
+    } catch (e) {
+      if (seq !== tasksSeq) return;
+      $("count").textContent = "";
+      $("results").innerHTML = `<div class="empty">${failed("The tasks could not be searched", e)}</div>`;
+      return;
+    }
+    if (seq !== tasksSeq || S.tab !== "tasks") return;
+    const unnamed = tot.g - tot.named;
+    $("count").innerHTML = `${fmtInt(tot.n)} of ${fmtInt(cfg.tasks)} tasks; ${fmtInt(tot.named)} named task${tot.named === 1 ? "" : "s"}, ${fmtInt(unnamed)} without a name`;
+    if (!tot.n) { $("results").innerHTML = '<div class="empty">No task matches.</div>'; return; }
+    const byGroup = {};
+    rows.forEach((r) => (byGroup[r.group_key] = byGroup[r.group_key] || []).push(r));
+    const row = (r) => {
+      // (a study the page's list does not have: the database is of a newer build)
+      const c = crates[r.study] || { t: r.study_id, id: r.study_id };
+      // the name the study itself gives the task, under a named task
+      const own = r.standard_name && r.name && r.name.toLowerCase() !== r.standard_name.toLowerCase() ? `<div class="muted" style="font-size:12px">${esc(r.name)}</div>` : "";
+      return `<tr><td><a href="#/s/${esc(c.id)}">${esc(c.t)}</a>${own}</td>
+        <td class="path">${esc(base(r.data_file || ""))}${r.n_files > 1 ? ` <span class="muted">and ${fmtInt(r.n_files - 1)} more</span>` : ""}</td>
+        <td>${esc(r.software || "")}</td><td class="n">${r.n_participants != null ? fmtInt(r.n_participants) : ""}</td>
+        <td class="n">${trialsOf(r.trials_median, r.trials_min, r.trials_max)}</td>
+        <td>${r.condition_variable ? `<span class="mono">${esc(r.condition_variable)}</span>: ` : ""}${esc(r.conditions || "")}</td>
+        <td class="n">${meanSd(r.rt_mean, r.rt_sd, r.rt_unit)}</td><td class="n">${meanSd(r.accuracy_mean, r.accuracy_sd)}</td></tr>`;
+    };
+    const head = "<thead><tr><th>Study</th><th>File</th><th>Software</th><th>Participants</th><th>Trials each</th><th>Conditions</th><th>Response time, mean (SD)</th><th>Accuracy, mean (SD)</th></tr></thead>";
+    $("results").innerHTML = '<div class="list">' + groups.map((g) => {
+      const rs = byGroup[g.k] || [];
+      const first = rs[0] || {};
+      const cols = [...new Set(rs.flatMap(taskColumns))];
+      // (a task without a name of the list is shown by its columns; the name
+      // the study gives it, mostly from its files, is shown beside them)
+      const called = !g.gname && first.name ? ` <span class="muted" style="font-size:12px">(called ${esc(first.name)} in the study${first.name_source ? `, from ${esc(first.name_source)}` : ""})</span>` : "";
+      const title = g.gname ? esc(g.gname) + (g.gurl ? ` <a href="${esc(g.gurl)}" target="_blank" rel="noopener" style="font-size:12px">in the list of tasks</a>` : "")
+        : `<span class="muted">No name:</span> <span class="mono">${esc(cols.slice(0, 6).join(", "))}</span>${called}`;
+      const table = `<div class="table-wrap"><table>${head}<tbody>${rs.map(row).join("")}</tbody></table></div>`;
+      return `<div class="hit work"><div class="ref-t">${title}</div>
+        <div class="ref-m">${fmtInt(g.ns)} stud${g.ns === 1 ? "y" : "ies"}${g.nt > g.ns ? `, ${fmtInt(g.nt)} tasks` : ""}</div>
+        ${rs.length <= 3 ? table : `<details class="ref-by"><summary>show the ${fmtInt(rs.length)} tasks</summary>${table}</details>`}</div>`;
+    }).join("") + "</div>" + moreButton(tot.g);
+  }
+
   // ── registrations ───────────────────────────────────────────────────────────
   // the records of the study registries (ClinicalTrials.gov, the registries of
   // the WHO's network, the OSF): a database kept with the registry snapshots
@@ -1042,6 +1130,7 @@
           ${anyScale ? '<select class="field" id="cv-scale" aria-label="Scale"><option value="">Every variable</option><option value="in">In a scale</option><option value="free">Rating columns in no scale</option></select>' : ""}
           <span class="muted" id="cv-count"></span>${nParts > 1 ? '<button class="btn" type="button" id="cv-all">Load all variables</button>' : ""}</div><div class="table-wrap" id="cv-table"></div>` : '<p class="muted">No data table of this study was read.</p>'}</section>
       ${scalesSection(scs, files, vs)}
+      ${tasksSection(d.tasks || [], files)}
       <section><h2>Files</h2><div class="table-wrap"><table><thead><tr><th>Path</th><th>Kind</th><th>Size</th><th>Rows</th><th>Variables</th>${anyKind ? "<th>Each row is</th>" : ""}<th>Get the file</th><th>In the archive</th></tr></thead><tbody>
         ${files.map((f) => `<tr><td class="path">${esc(f.p)}</td><td>${esc(f.k || "")}</td><td class="n">${fmtSize(f.s)}</td>
           <td class="n">${f.n != null ? fmtInt(f.n) : ""}</td><td class="n">${f.v ? fmtInt(f.v) : ""}</td>${anyKind ? `<td>${rowOf(f)}</td>` : ""}<td>${getFile(f, d.url)}</td>
@@ -1124,6 +1213,43 @@
       return `<span class="chip" title="${esc(v.scaleName)}">${esc(s.name ? (s.abbr || s.name) : "no name")}</span>`;
     }
     return v.fr ? '<span class="chip warn">in no scale</span>' : "";
+  }
+
+  // the experimental tasks metacheck found in the study's trial-level data
+  // files: name and where it came from, files, participants and trials, the
+  // response time, accuracy and condition columns, the means over
+  // participants, each condition, and the reliability
+  function tasksSection(tks, files) {
+    if (!tks.length) return "";
+    const fname = (i) => (i != null && files[i] ? base(files[i].p) : "");
+    const st = (x, unit) => (x && x.mean != null ? meanSd(x.mean, x.sd, unit) : "");
+    const rowsHtml = tks.map((t) => {
+      const rt = t.rt || {}, acc = t.acc || {}, rel = t.rel || {}, tr = t.tr && typeof t.tr === "object" ? t.tr : { median: t.tr };
+      const from = t.ns ? `<div class="muted" style="font-size:12px">${t.std ? "called" : "named"} ${t.std && t.name ? `${esc(t.name)} ` : ""}from ${esc(t.ns)}</div>` : "";
+      const name = (t.std ? `${esc(t.std)}${t.url ? ` <a href="${esc(t.url)}" target="_blank" rel="noopener" style="font-size:12px">in the list of tasks</a>` : ""}${t.conf ? `<div class="muted" style="font-size:12px">${esc(t.conf)} confidence</div>` : ""}${from}`
+        : `<span class="muted">no name</span>${t.name ? `<div style="font-size:12px">${esc(t.name)}</div>` : ""}${from}`)
+        + (t.sw ? `<div class="muted" style="font-size:12px">${esc(t.sw)}${t.prog ? `, program <span class="mono">${esc(base(t.prog))}</span>` : ""}</div>` : "");
+      const own = (t.files || []).map(fname).filter(Boolean);
+      const nf = t.nf || own.length;
+      const fileCell = `${esc(own[0] || "")}${nf > 1 ? `<details><summary>${fmtInt(nf)} files</summary>${own.map(esc).join("<br>")}${nf > own.length ? `<br><span class="muted">and ${fmtInt(nf - own.length)} more</span>` : ""}</details>` : ""}`;
+      const cols = [["participant", t.pv], ["response time", t.rtv], ["accuracy", t.accv], ["condition", t.condv]].filter((x) => x[1]);
+      const conds = t.conds || [];
+      const condCell = conds.length ? `<details><summary>${fmtInt(conds.length)} condition${conds.length === 1 ? "" : "s"}</summary>
+        <table><thead><tr><th>Condition</th><th>Trials each</th><th>Response time</th><th>Accuracy</th></tr></thead><tbody>${conds.map((c) =>
+          `<tr><td>${esc(c.name)}</td><td class="n">${c.tr != null ? fmtNum(c.tr) : ""}</td><td class="n">${st(c.rt, rt.unit)}</td><td class="n">${st(c.acc)}</td></tr>`).join("")}</tbody></table></details>` : "";
+      const relCell = [rel.rt && rel.rt.coefficient != null ? `response time ${fmtNum(rel.rt.coefficient)}` : "",
+        rel.acc && rel.acc.coefficient != null ? `accuracy ${fmtNum(rel.acc.coefficient)}` : "",
+        rel.diff && rel.diff.coefficient != null ? `difference ${esc(rel.diff.name || "")} ${fmtNum(rel.diff.coefficient)}` : ""].filter(Boolean).join("<br>");
+      return `<tr><td>${name}</td><td class="path">${fileCell}</td><td class="n">${t.n != null ? fmtInt(t.n) : ""}</td>
+        <td class="n">${trialsOf(tr.median, tr.min, tr.max)}</td>
+        <td>${cols.map(([k, v]) => `<div><span class="muted">${k}</span> <span class="mono">${esc(v)}</span></div>`).join("")}${condCell}</td>
+        <td class="n">${st(rt, rt.unit)}</td><td class="n">${st(acc)}</td>
+        <td>${relCell}${relCell && rel.method ? `<div class="muted" style="font-size:12px">${esc(rel.method)}</div>` : ""}</td></tr>`;
+    }).join("");
+    return `<section><h2>Tasks <span class="muted">(${fmtInt(tks.length)})</span></h2>
+      <div class="table-wrap"><table><thead><tr><th>Task</th><th>Files</th><th>Participants</th><th>Trials each</th><th>Columns</th><th>Response time, mean (SD)</th><th>Accuracy, mean (SD)</th><th>Reliability</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>
+      <p class="muted" style="font-size:13px;margin:6px 0 0">Found by metacheck in the files with one row per trial. The means and SDs are over participants. A task has a name when the paper or its files name a task of metacheck's list of tasks.</p>
+    </section>`;
   }
 
   // the scales metacheck found in the study's data files: name and where it
@@ -1234,9 +1360,9 @@
   // to how the page opens (the tab stays)
   function clearAll() {
     Object.assign(S, { q: "", src: "", facets: {}, ext: "", pkg: "", pkgShown: "", level: 0, type: 0, role: 0, concept: 0,
-      unit: 0, shape: 0, hasCodes: false, hasLabel: false, minN: null, mLo: null, mHi: null, codeLang: "", scKind: "",
+      unit: 0, shape: 0, hasCodes: false, hasLabel: false, minN: null, mLo: null, mHi: null, codeLang: "", scKind: "", tkKind: "",
       rgReg: "", rgIn: "", rgKind: "", rgProsp: "", rgY0: null, rgY1: null, rgN0: null, rgN1: null, rgSort: "" });
-    for (const id of ["q", "src", "level", "type", "role", "concept", "unit", "shape", "min-n", "m-lo", "m-hi", "code-lang", "sc-kind",
+    for (const id of ["q", "src", "level", "type", "role", "concept", "unit", "shape", "min-n", "m-lo", "m-hi", "code-lang", "sc-kind", "tk-kind",
       "rg-reg", "rg-in", "rg-kind", "rg-prosp", "rg-y0", "rg-y1", "rg-n0", "rg-n1", "rg-sort"]) {
       const el = $(id);
       if (el.tagName === "SELECT") el.selectedIndex = 0; else el.value = "";
@@ -1302,6 +1428,7 @@
   $("tab-code").addEventListener("click", () => { S.tab = "code"; S.limit = PAGE.code; render(); });
   $("tab-refs").addEventListener("click", () => { S.tab = "refs"; S.limit = PAGE.refs; render(); });
   $("tab-scales").addEventListener("click", () => { S.tab = "scales"; S.limit = PAGE.scales; render(); });
+  $("tab-tasks").addEventListener("click", () => { S.tab = "tasks"; S.limit = PAGE.tasks; render(); });
   $("tab-regs").addEventListener("click", () => { S.tab = "regs"; S.limit = PAGE.regs; render(); });
   // registrations
   [["rg-reg", "rgReg"], ["rg-in", "rgIn"], ["rg-kind", "rgKind"], ["rg-prosp", "rgProsp"], ["rg-sort", "rgSort"]].forEach(([id, key]) =>
@@ -1314,6 +1441,7 @@
     if (d.open && d.dataset && d.dataset.reg && !d.dataset.loaded) showRegDetails(d);
   }, true);
   $("sc-kind").addEventListener("change", (e) => now(() => { S.scKind = e.target.value; }));
+  $("tk-kind").addEventListener("change", (e) => now(() => { S.tkKind = e.target.value; }));
   $("code-lang").addEventListener("change", (e) => now(() => { S.codeLang = e.target.value; }));
   $("results").addEventListener("click", (e) => {
     const b = e.target.closest("[data-text]");
