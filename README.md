@@ -83,6 +83,11 @@ Rscript scripts/make_preprint_crates.R <metacheck library> work/papers/medrxiv \
   "P:/Applications/metacheck/metacheck_downloads/medrxiv" work/medrxiv_log_2.csv 2 3
 Rscript scripts/make_preprint_crates.R <metacheck library> work/papers/medrxiv \
   "P:/Applications/metacheck/metacheck_downloads/medrxiv" work/medrxiv_log_3.csv 3 3
+#    The experimental tasks in the trial-level files are described too, with
+#    a metacheck that can (0.6.1.2 or later). A preprint whose checks are new
+#    enough (CRATE_CHECKS_SINCE) but whose crate has no tasks yet gets the
+#    tasks alone, from its files.zip, without the other checks. After a
+#    change to how tasks are found, set CRATE_TASKS_SINCE to its day.
 
 # 3. The code of these preprints (a study is skipped when its code.jsonl.gz is
 #    newer than its zip)
