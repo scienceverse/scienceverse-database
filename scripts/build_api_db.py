@@ -28,13 +28,17 @@ https://www.scienceverse.org/scienceverse-database/#/s/<study_id>):
                               value codes, and its scale
   scales                      every scale metacheck found in a data file
   scale_items                 the items of each scale, with their wording
+  tasks                       every experimental task metacheck found in the
+                              trial-level data files: its names, software,
+                              participants, trials, columns, means
+  task_conditions             the conditions of each task, with their means
   code_files                  every code file: path, language, size, SHA-256
   code_texts                  the text of each distinct code file, by SHA-256
   works                       every work the studies cite, once, with the
                               number of studies that cite it
   study_references            the works each study's paper cites, in order
 Full-text indexes (FTS5; words are letters, digits and "_"): studies_fts,
-variables_fts, scales_fts, works_fts, code_texts_fts, each with the rows of
+variables_fts, scales_fts, tasks_fts, works_fts, code_texts_fts, each with the rows of
 the table it is named after (content=, so Datasette searches the table with
 ?_search=).
 """
@@ -45,6 +49,7 @@ import sqlite3
 import urllib.parse
 
 import build_scales_db
+import build_tasks_db
 from extract_code import is_library
 
 SITE = "https://www.scienceverse.org/scienceverse-database/"
@@ -90,6 +95,20 @@ CREATE TABLE scales (
   osd_url TEXT);
 CREATE TABLE scale_items (
   scale_id INTEGER, position INTEGER, item TEXT, text TEXT, reversed INTEGER);
+CREATE TABLE tasks (
+  task_id INTEGER PRIMARY KEY, study_id TEXT, file_id INTEGER, data_file TEXT,
+  n_files INTEGER, name TEXT, name_source TEXT, standard_name TEXT,
+  name_confidence TEXT, name_in_paper TEXT, standard_url TEXT, software TEXT, program TEXT,
+  n_participants INTEGER, trials_median REAL, trials_min REAL, trials_max REAL,
+  practice_trials REAL, n_blocks REAL, n_stimuli REAL, n_response_options REAL,
+  participant_variable TEXT, rt_variable TEXT, accuracy_variable TEXT,
+  condition_variable TEXT, conditions TEXT, rt_mean REAL, rt_sd REAL, rt_unit TEXT,
+  accuracy_mean REAL, accuracy_sd REAL, accuracy_chance REAL, reliability_rt REAL,
+  reliability_accuracy REAL, no_response REAL, faster_than_200ms REAL,
+  n_summary_columns INTEGER);
+CREATE TABLE task_conditions (
+  task_id INTEGER, position INTEGER, name TEXT, trials_per_participant REAL,
+  rt_mean REAL, rt_sd REAL, accuracy_mean REAL, accuracy_sd REAL);
 CREATE TABLE code_files (
   code_file_id INTEGER PRIMARY KEY, study_id TEXT, path TEXT, language TEXT,
   size INTEGER, sha256 TEXT);
@@ -108,6 +127,8 @@ FTS = [
     ("studies_fts", "studies", "rowid", ["title", "authors", "keywords", "description", "doi"]),
     ("variables_fts", "variables", "variable_id", ["name", "label", "question", "value_codes"]),
     ("scales_fts", "scales", "scale_id", ["name", "instrument", "code", "abbreviation", "items", "answers"]),
+    ("tasks_fts", "tasks", "task_id", ["name", "standard_name", "name_in_paper", "software", "rt_variable", "accuracy_variable",
+                                       "condition_variable", "conditions"]),
     ("works_fts", "works", "work_id", ["title", "authors", "journal", "doi"]),
     ("code_texts_fts", "code_texts", "code_text_id", ["text"]),
 ]
@@ -147,6 +168,7 @@ class ApiDb:
         self.con.executescript(TABLES)
         self.next_file = 1
         self.next_scale = 1
+        self.next_task = 1
         self.named = []   # (scale_id, scale_fields()) of each scale, for the instruments' names
 
     def add(self, summary, detail):
@@ -208,6 +230,17 @@ class ApiDb:
             con.executemany("INSERT INTO scale_items VALUES (?, ?, ?, ?, ?)",
                             [(scale_id, n, it, wording.get(it), int(it in rev))
                              for n, it in enumerate(x["items"], 1)])
+
+        # the experimental tasks, with the first of each task's files
+        for t in detail.get("tasks") or []:
+            task_id = self.next_task
+            self.next_task += 1
+            x = build_tasks_db.task_fields(detail, t)
+            fid, _ = file_of((t.get("files") or [None])[0])
+            con.execute("INSERT INTO tasks VALUES (" + ", ".join("?" * (3 + len(build_tasks_db.TASK_COLUMNS))) + ")",
+                        row(task_id, sid, fid, *build_tasks_db.task_values(x)))
+            con.executemany("INSERT INTO task_conditions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                            [(task_id,) + c for c in x["condition_rows"]])
 
         rows = []
         for v in detail.get("variables") or []:
@@ -279,6 +312,8 @@ class ApiDb:
                 ("variables_scale", "variables (scale_id)"), ("variables_name", "variables (name)"),
                 ("scales_study", "scales (study_id)"), ("scales_instrument", "scales (instrument)"),
                 ("scale_items_scale", "scale_items (scale_id)"), ("code_files_study", "code_files (study_id)"),
+                ("tasks_study", "tasks (study_id)"), ("tasks_standard", "tasks (standard_name)"),
+                ("task_conditions_task", "task_conditions (task_id)"),
                 ("code_files_sha", "code_files (sha256)"), ("refs_study", "study_references (study_id)"),
                 ("refs_work", "study_references (work_id)"), ("works_doi", "works (doi)"),
                 ("studies_source", "studies (source)")]:
@@ -289,7 +324,7 @@ class ApiDb:
             con.execute(f"INSERT INTO {idx} ({idx}) VALUES ('rebuild')")
             con.execute(f"INSERT INTO {idx} ({idx}) VALUES ('optimize')")
         counts = {t: con.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
-                  for t in ["studies", "files", "variables", "scales", "code_files", "code_texts",
+                  for t in ["studies", "files", "variables", "scales", "tasks", "code_files", "code_texts",
                             "works", "study_references"]}
         con.executemany("INSERT INTO meta VALUES (?, ?)", [
             ("built", meta.get("built")), ("schema_version", SCHEMA_VERSION), ("site", SITE),

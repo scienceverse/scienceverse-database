@@ -1,4 +1,5 @@
-# Builds the search index from the RO-Crates on pCloud (scripts/build_index.py)
+# Writes the code.jsonl.gz files pCloud is missing (scripts/pcloud_code.py), then
+# builds the search index from the RO-Crates on pCloud (scripts/build_index.py)
 # and publishes it with the website (site/) on GitHub Pages. The index is not
 # committed: each run makes it anew, from the crates pCloud has then.
 #
@@ -10,6 +11,9 @@
 # pCloud hash, so a run downloads only the crates that are new or changed.
 # The same run writes the search API's database (scripts/build_api_db.py) and
 # puts it, compressed, on the release "api-database", replacing the last one.
+# It also puts the code search (data/code/) in one packed file on the release
+# "code-index", from which the EOSC computer copies it to its public storage
+# (scienceverse/snapshots, registries/eosc/site_code.sh).
 name: Build and publish the site
 
 on:
@@ -46,6 +50,16 @@ jobs:
           key: crates-${{ github.run_id }}
           restore-keys: crates-
 
+      # code.jsonl.gz for each study whose files.zip is newer than it (or that
+      # has none), so tonight's code search has it; at most 30 minutes, the
+      # rest the next night. A fault here never holds the site back.
+      - name: Write the missing code.jsonl.gz files on pCloud
+        continue-on-error: true
+        env:
+          PCLOUD_TOKEN: ${{ secrets.PCLOUD_TOKEN }}
+          PCLOUD_HOST: ${{ secrets.PCLOUD_HOST }}
+        run: python3 scripts/pcloud_code.py --minutes 30
+
       - name: Build the index
         env:
           PCLOUD_TOKEN: ${{ secrets.PCLOUD_TOKEN }}
@@ -58,6 +72,17 @@ jobs:
           python3 scripts/build_index.py --out _site/data --cache .crate_cache --api-db api/scienceverse.sqlite
           du -sh _site
           ls -l api || true
+
+      # The code search in one packed file, for the release "code-index"
+      # (below), with its description code.json as built (addresses relative
+      # to the site's root).
+      - name: Pack the code search
+        continue-on-error: true
+        run: |
+          mkdir -p codepack
+          tar -C _site/data -czf codepack/code-index.tar.gz code
+          (cd codepack && sha256sum code-index.tar.gz > code-index.tar.gz.sha256)
+          ls -l codepack
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
@@ -105,3 +130,18 @@ jobs:
             --notes "scienceverse.sqlite.gz: every study, file, variable, scale, code file and reference of the Scienceverse Database in one SQLite file, made each night with the site (scripts/build_api_db.py describes its tables). scienceverse.sqlite.gz.sha256: its checksum."
           gh release upload api-database api/scienceverse.sqlite.gz --clobber
           gh release upload api-database api/scienceverse.sqlite.gz.sha256 --clobber
+
+      # The code search on its release, as the API database: the checksum
+      # file goes up last, and the EOSC computer takes the packed file only
+      # when the two agree.
+      - name: Put the code search on its release
+        if: always() && hashFiles('codepack/code-index.tar.gz.sha256') != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view code-index >/dev/null 2>&1 || gh release create code-index \
+            --title "Code search" --latest=false \
+            --notes "code-index.tar.gz: the website's code search (data/code/: the full-text index of every study's code in chunks, the texts in blocks, and code.json), made each night with the site (scripts/build_code_db.py describes it). The EOSC computer copies it to its public storage, from which the website reads it. code-index.tar.gz.sha256: its checksum."
+          gh release upload code-index codepack/code-index.tar.gz --clobber
+          gh release upload code-index codepack/code-index.tar.gz.sha256 --clobber

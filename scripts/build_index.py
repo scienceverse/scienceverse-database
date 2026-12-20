@@ -13,6 +13,11 @@ a local copy of them), reads it, and writes the files the website reads:
                             (metacheck 0.5.2.32 and later), with its study: a
                             database the site queries and that can be
                             downloaded (build_scales_db.py)
+  data/tasks/                every experimental task metacheck found in the
+                            trial-level data files (metacheck 0.6.1.2 and
+                            later, repo_file_metadata(tasks = TRUE)), with its
+                            study: a database the site queries
+                            (build_tasks_db.py)
   data/osd/<slug>/<code>.osd  each scale's definition in the OpenScales
                             format, as the crate's openscales/<code>/<code>.osd
                             (metacheck 0.5.2.39 and later), without spacing
@@ -51,6 +56,7 @@ from code_features import features
 import build_api_db
 import build_code_db
 import build_scales_db
+import build_tasks_db
 
 ROOTS = ["/metacheck_downloads", "/rocrates"]
 CRATE = "ro-crate-metadata.json"
@@ -59,6 +65,9 @@ CODE = "code.jsonl.gz"
 # the folder beside the crate with each scale's OpenScales definition
 # (openscales/<code>/<code>.osd, metacheck 0.5.2.39 and later)
 OSD_DIR = "openscales"
+# the most files of one task that a study's page lists (a task mostly has one
+# file per participant; the page says how many there are)
+TASK_FILES = 20
 UA = "scienceverse-database-index/1.0"
 SOURCES = {"psyarxiv": "PsyArXiv", "medrxiv": "medRxiv", "socarxiv": "SocArXiv", "edarxiv": "EdArXiv",
            "ecoevorxiv": "EcoEvoRxiv", "metaarxiv": "MetaArXiv", "sportrxiv": "SportRxiv",
@@ -632,6 +641,67 @@ def read_crate(path, local_file, code_file=None):
             "oc": e.get("metacheck:occasion"),
         }.items() if v is not None}))
 
+    # the experimental tasks metacheck found in the trial-level data files
+    # (metacheck:Task): the name it gave the task and where that came from,
+    # its name in metacheck's list of tasks, the software, its files (the
+    # first TASK_FILES of them; "nf" is how many it has), participants and
+    # trials, the response time, accuracy and condition columns, each
+    # condition with its means over participants, and the reliability
+    def task_stat(x):
+        return {k.replace("metacheck:", ""): v for k, v in x.items()} if isinstance(x, dict) else None
+    tasks = []
+    for e in graph:
+        if "metacheck:Task" not in types(e):
+            continue
+        rel = e.get("metacheck:reliability") if isinstance(e.get("metacheck:reliability"), dict) else {}
+        diff = rel.get("metacheck:conditionDifference") if isinstance(rel.get("metacheck:conditionDifference"), dict) else {}
+        own = [file_at[i] for i in ref_ids(e.get("metacheck:sourceFiles")) if i in file_at]
+        same = e.get("sameAs")
+        tasks.append(scrub({k: v for k, v in {
+            "name": e.get("name") if isinstance(e.get("name"), str) else None,
+            "ns": e.get("metacheck:nameSource"),
+            "std": e.get("metacheck:standardName"),
+            "conf": e.get("metacheck:nameConfidence"),
+            # the name the paper gives the task, for a task whose files give none
+            "pn": e.get("metacheck:nameInPaper") if isinstance(e.get("metacheck:nameInPaper"), str) else None,
+            "url": same if isinstance(same, str) else (ref_ids(same) or [None])[0],
+            "sw": e.get("metacheck:software"),
+            "prog": decode((ref_ids(e.get("metacheck:program")) or [None])[0])
+            if ref_ids(e.get("metacheck:program")) else None,
+            "files": own[:TASK_FILES] or None,
+            "nf": num(e.get("metacheck:numberOfFiles")),
+            "nfr": num(e.get("metacheck:numberOfFilesRead")),
+            "n": num(e.get("metacheck:numberOfParticipants")),
+            "pv": e.get("metacheck:participantVariable"),
+            "tr": e.get("metacheck:trialsPerParticipant"),
+            "ptr": e.get("metacheck:practiceTrialsPerParticipant"),
+            "blocks": e.get("metacheck:numberOfBlocks"),
+            "stim": e.get("metacheck:numberOfStimuli"),
+            "ro": e.get("metacheck:numberOfResponseOptions"),
+            "rtv": e.get("metacheck:responseTimeVariable"),
+            "accv": e.get("metacheck:accuracyVariable"),
+            "condv": e.get("metacheck:conditionVariable"),
+            "conds": [{k2: v2 for k2, v2 in {
+                "name": c.get("name"), "tr": c.get("metacheck:trialsPerParticipant"),
+                "rt": task_stat(c.get("metacheck:responseTime")),
+                "acc": task_stat(c.get("metacheck:accuracy"))}.items() if v2 is not None}
+                for c in e.get("metacheck:conditions") or [] if isinstance(c, dict)] or None,
+            "rt": task_stat(e.get("metacheck:responseTime")),
+            "acc": task_stat(e.get("metacheck:accuracy")),
+            "rel": {k2: v2 for k2, v2 in {
+                "method": rel.get("metacheck:method"),
+                "rt": task_stat(rel.get("metacheck:responseTime")),
+                "acc": task_stat(rel.get("metacheck:accuracy")),
+                "diff": {k3: v3 for k3, v3 in {
+                    "name": diff.get("name"), "coefficient": diff.get("coefficient"), "n": diff.get("n"),
+                    "rt": task_stat(diff.get("metacheck:responseTime"))}.items() if v3 is not None} or None,
+            }.items() if v2 is not None} or None,
+            "nores": e.get("metacheck:trialsWithoutResponse"),
+            "fast": e.get("metacheck:responsesFasterThan200ms"),
+            # the columns of other tables that hold the participants' averages of the task
+            "sums": len(e.get("metacheck:summaryColumns") or []) or None,
+        }.items() if v is not None}))
+
     # how the study was run, as the crate gives it (mostly "unknown")
     study = [scrub({k: v for k, v in e.items() if k != "@type"} | {"type": types(e)})
              for e in graph if set(types(e)) & {"ResearchProject", "CreateAction", "Grant"}]
@@ -695,6 +765,9 @@ def read_crate(path, local_file, code_file=None):
         # column names begin with, and not after a topic)
         "scn": sum(1 for x in scales if x.get("name") and x.get("ns") not in ("column_names", "topic")) or None,
         "fr": len(free_ids) or None,
+        # the experimental tasks found, and those with a name of metacheck's list of tasks
+        "tk": len(tasks) or None,
+        "tkn": sum(1 for t in tasks if build_tasks_db.is_named(t)) or None,
     }.items() if v is not None})
     detail = scrub({
         "id": slug, "src": src, "src_label": src_label, "key": key, "title": title,
@@ -702,7 +775,15 @@ def read_crate(path, local_file, code_file=None):
         "licence": lic, "date": root.get("datePublished"), "description": root.get("description"),
         "metacheck": m.group(1) if m else None,
         "files": files, "variables": variables, "study": study, "code": code,
-        "nrefs": len(refs) or None, "scales": scales or None,
+        "nrefs": len(refs) or None, "scales": scales or None, "tasks": tasks or None,
+        # the tasks the paper names (metacheck:tasksNamedInPaper), also those
+        # that no file could be tied to: name, sentences that have it, whether
+        # it is in metacheck's list of tasks, and its page there
+        "ptasks": [scrub({"name": x.get("name"), "n": x.get("metacheck:sentences"),
+                          "in": 1 if x.get("metacheck:inTaskList") else None,
+                          "url": x.get("sameAs") if isinstance(x.get("sameAs"), str) else None})
+                   for x in root.get("metacheck:tasksNamedInPaper") or []
+                   if isinstance(x, dict) and isinstance(x.get("name"), str)] or None,
     })
     return summary, detail, refs
 
@@ -875,6 +956,8 @@ def build(crates, out, api_db=None):
     # (study, its detail, the scale's place, the scale, its OpenScales record
     # or None) for the scales' database (build_scales_db.py)
     scale_rows = []
+    # (study, its detail, the task) for the tasks' database (build_tasks_db.py)
+    task_rows = []
     with_code = []   # (study, id, code.jsonl.gz) for the code's full-text index
     with_refs = []   # (study, id, its references)
     n_osd = 0
@@ -905,6 +988,8 @@ def build(crates, out, api_db=None):
                 api = None
         for k, s in enumerate(detail.get("scales") or []):
             scale_rows.append((i, detail, k, s, recs.get(k)))
+        for t in detail.get("tasks") or []:
+            task_rows.append((i, detail, t))
         for v in detail["variables"]:
             st = v.get("stats") or {}
             codes = "; ".join(f"{a} = {b}" for a, b in v.get("codes") or [])
@@ -932,6 +1017,7 @@ def build(crates, out, api_db=None):
     code_db = build_code_db.build(with_code, os.path.join(out, "code"))
     cited = write_references(out, with_refs)
     scales_db = build_scales_db.build(scale_rows, os.path.join(out, "scales"))
+    tasks_db = build_tasks_db.build(task_rows, os.path.join(out, "tasks"))
     with open(os.path.join(out, "crates.json"), "w", encoding="utf-8") as f:
         json.dump(rows, f, ensure_ascii=False, separators=(",", ":"))
     for part, table in [("unit", "U"), ("shape", "S")]:
@@ -952,7 +1038,7 @@ def build(crates, out, api_db=None):
             "variables": len(cols["n"]), "sources": by_src,
             "labels": {s: SOURCES.get(s, s) for s in by_src}, "code_files": code_db["files"],
             "references": cited["references"], "works": cited["works"],
-            "scales": scales_db["scales"]}
+            "scales": scales_db["scales"], "tasks": tasks_db["tasks"]}
     with open(os.path.join(out, "meta.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False)
     if api:
@@ -961,7 +1047,7 @@ def build(crates, out, api_db=None):
         except Exception as e:
             left_out(f"the API database: not made ({e!r})")
     print(f"index: {meta['crates']} crates, {meta['files']} files, {meta['variables']} variables, "
-          f"{meta['scales']} scales, {n_osd} scale definitions (.osd)", flush=True)
+          f"{meta['scales']} scales, {n_osd} scale definitions (.osd), {meta['tasks']} tasks", flush=True)
 
 
 def main():

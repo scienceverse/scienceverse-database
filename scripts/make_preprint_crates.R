@@ -60,6 +60,18 @@
 # its parts, the licences are given anew; CRATE_GIVE names what else is
 # (say "licence,paper,listing"; by default "licence"), and whatever the parts
 # lack is given in any case.
+#
+# The experimental tasks in the trial-level files (metacheck's
+# repo_file_metadata(tasks = TRUE), in the version that has the argument)
+# are described whenever a preprint's files are checked. A preprint whose
+# checks are new enough but whose parts hold no tasks gets the tasks alone:
+# its files.zip is unpacked and only the tasks are looked for (checks =
+# FALSE, tasks = TRUE), the rest of the crate is written from the parts.
+# Without a files.zip its crate is written from the parts as they are.
+# CRATE_TASKS_SINCE, a day or a time, is for a change to how the tasks are
+# found: tasks found before it are looked for again, and a preprint the log
+# has as written before it is done again (its checks are not run again when
+# they are new enough).
 
 a <- commandArgs(TRUE)
 lib <- a[1]; papers_dir <- a[2]; root <- a[3]; log_path <- a[4]
@@ -83,6 +95,11 @@ takes_parts <- "parts" %in% names(formals(repo_file_metadata))
 since <- Sys.getenv("CRATE_CHECKS_SINCE", version)
 since_time <- if (grepl("^[0-9]{4}-[0-9]{2}-[0-9]{2}", since)) as.POSIXct(sub("T", " ", since)) else NULL
 if (!is.null(since_time) && is.na(since_time)) stop("CRATE_CHECKS_SINCE is not a version, a day or a time: ", since)
+takes_tasks <- "tasks" %in% names(formals(repo_file_metadata))
+if (!takes_tasks) message("metacheck ", version, " cannot describe the tasks")
+tasks_since <- Sys.getenv("CRATE_TASKS_SINCE", "")
+tasks_since_time <- if (nzchar(tasks_since)) as.POSIXct(sub("T", " ", tasks_since))
+if (nzchar(tasks_since) && is.na(tasks_since_time)) stop("CRATE_TASKS_SINCE is not a day or a time: ", tasks_since)
 checks_since <- if (is.null(since_time)) package_version(since)
 # when a part was made, as metacheck writes it ("2026-12-13T14:05:11+0100")
 made_at <- function(x) as.POSIXct(as.character(x %||% NA), format = "%Y-%m-%dT%H:%M:%S%z")
@@ -110,6 +127,25 @@ checks_current <- function(parts) {
     all(vapply(checks, function(k) isTRUE(made_at(parts[[k]]$made) >= since_time), logical(1)))
   }
   all(lengths(v) == 1) && new_enough && !any(failed)
+}
+# whether the parts hold the tasks (also when none were found), looked for
+# at or after CRATE_TASKS_SINCE when that is set; TRUE with a metacheck that
+# cannot describe tasks, as there is nothing to add then
+tasks_current <- function(parts) {
+  if (!takes_tasks) return(TRUE)
+  made <- made_at(parts[["tasks"]]$made)
+  !is.na(made) && (is.null(tasks_since_time) || made >= tasks_since_time)
+}
+# the files of the repositories in a preprint's files.zip (its folder
+# downloaded/), unpacked as <tmp>/<id>; NULL when the zip holds none
+unpack_files <- function(zipf, tmp, id) {
+  lst <- zip_list_retry(zipf)
+  members <- lst$filename[startsWith(lst$filename, "downloaded/") & !endsWith(lst$filename, "/")]
+  if (!length(members)) return(NULL)
+  zip::unzip(zipf, files = members, exdir = tmp)
+  repo <- file.path(tmp, id)
+  file.rename(file.path(tmp, "downloaded"), repo)
+  repo
 }
 urls_of <- function(p) unique(vapply(p$files %||% list(), function(x) x$repo_url %||% NA_character_, ""))
 # the licence of each repository the check read (the details' `licences`,
@@ -233,10 +269,12 @@ zip_list_retry <- function(zipf, waits = c(30, 120)) {
 
 log_cols <- c("id","status", "files", "variables", "seconds", "metacheck", "when", "error")
 done <- if (file.exists(log_path)) utils::read.csv(log_path, colClasses = "character") else NULL
-already <- if (is.data.frame(done)) done$id[done$status %in% c("written", "written from parts", "no repository files", "no files.zip") &
+already <- if (is.data.frame(done)) done$id[done$status %in% c("written", "written from parts", "written from parts, tasks added", "no repository files", "no files.zip") &
                                               done$metacheck == version &
                                               (if (is.null(since_time)) TRUE else
-                                                !is.na(as.POSIXct(done$when)) & as.POSIXct(done$when) >= since_time)] else
+                                                !is.na(as.POSIXct(done$when)) & as.POSIXct(done$when) >= since_time) &
+                                              (if (is.null(tasks_since_time) || !takes_tasks) TRUE else
+                                                !is.na(as.POSIXct(done$when)) & as.POSIXct(done$when) >= tasks_since_time)] else
   character(0)
 write_log <- function(row) {
   # (by name: row[log_cols] named a field the row lacks NA, and the header,
@@ -296,7 +334,7 @@ for (id in ids) {
       stop("could not write the parts of ", id)
     id_of <- vapply(g, function(e) as.character(e[["@id"]] %||% ""), "")
     list(status = status, files = sum(grepl("File", ty) & !startsWith(id_of, "openscales/")),
-         variables = sum(ty == "PropertyValue"))
+         variables = sum(ty == "PropertyValue"), tasks = sum(grepl("metacheck:Task", ty, fixed = TRUE)))
   }
   res <- tryCatch({
     out <- file.path(tmp, "out")
@@ -312,18 +350,24 @@ for (id in ids) {
       if ("paper" %in% give || lacks("paper")) meta_args$paper <- as_paper(id, details)
       if ("listing" %in% give || lacks("listing")) meta_args$listing <- file_listing(details)
       if ("licence" %in% give || lacks("licence")) meta_args$licence <- licences_of(details)
-      store(do.call(repo_file_metadata, meta_args), out, "written from parts")
+      # the tasks alone, when the parts do not hold them and the files are there
+      repo <- if (!tasks_current(had$parts) && file.exists(zipf)) unpack_files(zipf, tmp, id)
+      if (!is.null(repo)) {
+        # one preprint may not take more than an hour
+        setTimeLimit(elapsed = 3600, transient = TRUE)
+        on.exit(setTimeLimit(elapsed = Inf), add = TRUE)
+        meta_args <- c(list(repo_dir = repo, tasks = TRUE), meta_args)
+      }
+      path <- do.call(repo_file_metadata, meta_args)
+      setTimeLimit(elapsed = Inf)
+      store(path, out, if (is.null(repo)) "written from parts" else "written from parts, tasks added")
     } else if (!file.exists(zipf)) {
       list(status = "no files.zip")
     } else {
-      lst <- zip_list_retry(zipf)
-      members <- lst$filename[startsWith(lst$filename, "downloaded/") & !endsWith(lst$filename, "/")]
-      if (!length(members)) {
+      repo <- unpack_files(zipf, tmp, id)
+      if (is.null(repo)) {
         list(status = "no repository files")
       } else {
-        zip::unzip(zipf, files = members, exdir = tmp)
-        repo <- file.path(tmp, id)
-        file.rename(file.path(tmp, "downloaded"), repo)
         # one preprint may not take more than an hour
         setTimeLimit(elapsed = 3600, transient = TRUE)
         on.exit(setTimeLimit(elapsed = Inf), add = TRUE)
@@ -334,6 +378,8 @@ for (id in ids) {
         # (scale detection is off by default from metacheck 0.5.2.38; the crates
         # of this database describe the scales)
         if ("scales" %in% names(formals(repo_file_metadata))) meta_args$scales <- TRUE
+        # the experimental tasks in the trial-level files
+        if (takes_tasks) meta_args$tasks <- TRUE
         if (takes_parts) meta_args$parts <- file.path(out, "parts.rds")
         path <- do.call(repo_file_metadata, meta_args)
         setTimeLimit(elapsed = Inf)
@@ -346,7 +392,7 @@ for (id in ids) {
   row <- c(row, res, list(seconds = round(as.numeric(Sys.time() - t0, units = "secs"), 1)))
   write_log(row)
   withheld <- isTRUE(tryCatch(paper_details(id)$text_withheld, error = function(e) FALSE))
-  cat(sprintf("%s %s %s files, %s variables, %.0f s%s%s\n", id, row$status, row$files %||% "-",
-              row$variables %||% "-", row$seconds, if (!is.null(row$error)) paste0(": ", row$error) else "",
+  cat(sprintf("%s %s %s files, %s variables, %s tasks, %.0f s%s%s\n", id, row$status, row$files %||% "-",
+              row$variables %||% "-", row$tasks %||% "-", row$seconds, if (!is.null(row$error)) paste0(": ", row$error) else "",
               if (withheld) " (paper text withheld by its licence)" else ""))
 }

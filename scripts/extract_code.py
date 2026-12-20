@@ -24,11 +24,17 @@ Sources:
                metacheck_downloads/<site>/<id>/files.zip on pCloud, its folder downloaded/
                -> next to it, <psyarxiv folder>/<id>/code.jsonl.gz
 
-A study whose code.jsonl.gz is newer than its zip is skipped.
+  one zip      --zip <files.zip> --out <code.jsonl.gz> [--prefix downloaded/]
+               the code of one study, from any zip; the metacheck server
+               (scienceverse/surf-research-cloud, a job with database=true) runs
+               this on the files.zip of a job, whose paths start with downloaded/
+
+A study whose code.jsonl.gz is newer than its zip is skipped (not with --zip).
 
 Usage:
     python scripts/extract_code.py researchbox [--only 1009,435]
     python scripts/extract_code.py psyarxiv [--only 235xv_v1]   (or medrxiv, socarxiv, ...)
+    python scripts/extract_code.py --zip files.zip --out code.jsonl.gz --prefix downloaded/
 """
 import argparse
 import glob
@@ -187,9 +193,21 @@ def preprints(site, only):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("source", help="researchbox, or a report site's folder on pCloud: psyarxiv, medrxiv, ...")
+    ap.add_argument("source", nargs="?", help="researchbox, or a report site's folder on pCloud: psyarxiv, medrxiv, ...")
     ap.add_argument("--only", default="")
+    ap.add_argument("--zip", help="one zip: write the code of this zip alone (with --out)")
+    ap.add_argument("--out", help="with --zip: the code.jsonl.gz to write")
+    ap.add_argument("--prefix", default="", help="with --zip: the folder in the zip the study's files are in, such as downloaded/")
     a = ap.parse_args()
+    if a.zip:
+        if a.source or not a.out:
+            ap.error("--zip takes --out and no source")
+        # a zip that cannot be read ends the script with an error (exit status 1)
+        n, size = write(a.out, records(zipfile.ZipFile(a.zip), a.prefix, ""))
+        print(f"done: {n} code files, {size} bytes", flush=True)
+        return
+    if not a.source:
+        ap.error("give a source, or --zip and --out")
     only = set(x for x in a.only.split(",") if x)
     studies = researchbox(only) if a.source == "researchbox" else preprints(a.source, only)
     done = files = total = 0
