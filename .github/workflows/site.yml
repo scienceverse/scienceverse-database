@@ -11,11 +11,11 @@
 # pCloud hash, so a run downloads only the crates that are new or changed.
 # The same run writes the search API's database (scripts/build_api_db.py) and
 # puts it, compressed, on the release "api-database", replacing the last one.
-# It also puts the code search (data/code/) in one packed file on the release
-# "code-index", from which the EOSC computer copies it to its public storage
-# (scienceverse/snapshots, registries/eosc/site_code.sh); the website reads it
-# from there, and data/code/ is left out of the site on Pages, which allows
-# sites of at most 1 GB.
+# It also puts the code search (data/code/) and the variables (vars.json,
+# vars_stats.json) in packed files on the release "code-index", from which the
+# EOSC computer copies them to its public storage (scienceverse/snapshots,
+# registries/eosc/site_code.sh); the website reads them from there, and they
+# are left out of the site on Pages, which allows sites of at most 1 GB.
 name: Build and publish the site
 
 on:
@@ -92,8 +92,9 @@ jobs:
       # The variables, compressed, in one file for the same release: in a
       # folder vars/, vars.<tag>.json.gz and vars_stats.<tag>.json.gz (tag: the
       # first 8 characters of their SHA-1 checksum, new whenever they change)
-      # and the description vars.json that names them. (They stay in the site
-      # as well until the website reads them from the EOSC container.)
+      # and the description vars.json that names them; then out of the site,
+      # as the website reads them from the EOSC container. (When packing
+      # fails, they stay in the site, which the page does not read.)
       - name: Pack the variables
         continue-on-error: true
         run: |
@@ -107,6 +108,8 @@ jobs:
           tar -C varspack -cf codepack/vars-index.tar vars
           (cd codepack && sha256sum vars-index.tar > vars-index.tar.sha256)
           ls -l varspack/vars codepack
+          rm _site/data/vars.json _site/data/vars_stats.json
+          du -sh _site
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
