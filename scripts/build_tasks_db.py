@@ -47,8 +47,7 @@ Database tables:
         the scales' search rules. Its text is the three names, every task
         the study's paper names, the software,
         the names of the response time, accuracy and condition columns, the
-        conditions and the data file's name; a name with "_" is also given in
-        its parts.
+        conditions and the data file's name.
 """
 import json
 import os
@@ -168,7 +167,7 @@ def build(rows, out_dir):
           trials_per_participant REAL, rt_mean REAL, rt_sd REAL, accuracy_mean REAL, accuracy_sd REAL);
     """)
     con.execute("CREATE VIRTUAL TABLE task_text USING fts5(text, content = '', "
-                "tokenize = \"unicode61 tokenchars '_'\")")
+                "tokenize = \"unicode61\")")
 
     seen = set()
     for task_id, (study, d, t) in enumerate(rows, 1):
@@ -188,8 +187,7 @@ def build(rows, out_dir):
         names = [x["name"] or "", x["standard_name"] or "", x["name_in_paper"] or "", x["software"] or "",
                  x["rt_variable"] or "", x["accuracy_variable"] or "", x["condition_variable"] or ""] \
             + x["conditions"] + in_paper
-        text = " ".join(names + [n.replace("_", " ") for n in names if "_" in n]
-                        + [os.path.basename(x["data_file"] or "")])
+        text = " ".join(names + [os.path.basename(x["data_file"] or "")])
         con.execute("INSERT INTO task_text (rowid, text) VALUES (?, ?)", (task_id, text))
     # what the Tasks tab counts and groups by, and filters on (app.js renderTasks)
     con.execute("CREATE INDEX tasks_group ON tasks (group_key, standard_name, study, src)")

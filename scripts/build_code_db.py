@@ -111,7 +111,7 @@ def build(studies, out_dir):
     con.execute("PRAGMA journal_mode = OFF")
     con.execute("CREATE TABLE files (study INTEGER, sid TEXT, path TEXT, lang TEXT, size INTEGER, "
                 "sha256 TEXT, text INTEGER, block INTEGER, part INTEGER)")
-    con.execute("CREATE VIRTUAL TABLE code USING fts5(text, content = '', tokenize = \"unicode61 tokenchars '_'\")")
+    con.execute("CREATE VIRTUAL TABLE code USING fts5(text, content = '', tokenize = \"unicode61\")")  # "_" separates words: lmer finds my_lmer
 
     # a block per study and its other versions, in the order met
     block_of_work, blocks = {}, []
