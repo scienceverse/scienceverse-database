@@ -129,9 +129,14 @@ python scripts/extract_code.py researchbox
 | `data/refs.json.zst` | every work the studies cite, with the studies that cite it |
 | `data/code/` | the full-text index of the code (see below) |
 | `data/scales/` | every scale metacheck found in the data files: a database the Scales tab searches (see below) |
+| `data/tasks/` | every experimental task metacheck found in the trial-level data files: a database the Tasks tab searches (see below) |
 | `data/osd/<id>/<code>.osd` | each scale's OpenScales file, as the RO-Crate's `openscales/<code>/<code>.osd`, without spacing; a study's page links to it |
 
 The `.zst` files are JSON compressed with zstd, which the page unpacks with [fzstd](https://github.com/101arrowz/fzstd) (MIT license, in `site/vendor/`). The variables of a study are split into parts because some studies are very large. One preprint has 112,964 variables, which is 139 MB as plain JSON.
+
+### The tasks
+
+`scripts/build_tasks_db.py` makes the experimental tasks into a database in the same way as the scales (`data/tasks/`, read in the browser in chunks). A task is an entry of type `metacheck:Task` in a study's RO-Crate, which metacheck 0.6.1.2 and later writes when the crate is made with `tasks = TRUE` (`scripts/make_preprint_crates.R` asks for it): a set of files with one row per trial, with its participants, trials, the response time, accuracy and condition columns, the means over participants overall and per condition, and the split-half reliability. The Tasks tab shows the tasks that have a name of metacheck's list of tasks (the Cognitive Atlas with additions) together, one group per name with every study that has it. A task without such a name is shown as "No name" with its columns, and beside them what the study itself calls it (mostly from the names of its files), as a set of items without a name is shown on the Scales tab. A study's page lists its tasks under its scales, and the Studies tab can be filtered on studies with a task.
 
 ### What the code does
 
@@ -170,11 +175,12 @@ With `--api-db <file>`, `build_index.py` also writes everything the site shows i
 | `files` | file a study shares or its repository lists: path, format, kind, size, where it can be got, rows and variables |
 | `variables` | variable of a data file: name, label, question, level, role, concept, statistics, value codes, its file and its scale |
 | `scales`, `scale_items` | scale metacheck found in a data file, and its items with their wording |
+| `tasks`, `task_conditions` | experimental task metacheck found in the trial-level data files, and its conditions with their means |
 | `code_files`, `code_texts` | code file (path, language, size, SHA-256), and the text of each distinct file |
 | `works`, `study_references` | work the studies cite (once, with the number of studies that cite it), and the works each study's paper cites, in order |
 | `meta` | when it was built, the number of rows of each table, the schema version |
 
-The full-text indexes are `studies_fts`, `variables_fts`, `scales_fts`, `works_fts` and `code_texts_fts` (FTS5, with the code search's rule that words are letters, digits and `_`). Each holds the rows of the table it is named after, so `SELECT * FROM variables WHERE variable_id IN (SELECT rowid FROM variables_fts WHERE variables_fts MATCH 'anxiety')` finds variables, and Datasette searches a table with `?_search=`. The nightly build puts the file, compressed, on the release [api-database](https://github.com/scienceverse/scienceverse-database/releases/tag/api-database) (`scienceverse.sqlite.gz`, with its checksum in `scienceverse.sqlite.gz.sha256`, uploaded last), replacing the one of the night before. A fault in making it is listed with the files left out, and never stops the site's build.
+The full-text indexes are `studies_fts`, `variables_fts`, `scales_fts`, `tasks_fts`, `works_fts` and `code_texts_fts` (FTS5, with the code search's rule that words are letters, digits and `_`). Each holds the rows of the table it is named after, so `SELECT * FROM variables WHERE variable_id IN (SELECT rowid FROM variables_fts WHERE variables_fts MATCH 'anxiety')` finds variables, and Datasette searches a table with `?_search=`. The nightly build puts the file, compressed, on the release [api-database](https://github.com/scienceverse/scienceverse-database/releases/tag/api-database) (`scienceverse.sqlite.gz`, with its checksum in `scienceverse.sqlite.gz.sha256`, uploaded last), replacing the one of the night before. A fault in making it is listed with the files left out, and never stops the site's build.
 
 The search API serves this file: Datasette at <https://metacheckserve.metacheck.src.surf-hosted.nl/scienceverse-api/> on metacheck's SURF server, which takes each new file from the release within two hours (set up by [scienceverse/surf-research-cloud](https://github.com/scienceverse/surf-research-cloud), `tasks/scienceverse_api.yml`). Every table gives JSON with `.json`, searches with `?_search=` and filters by its columns; five searches (`search_studies`, `search_variables`, `search_scales`, `search_code`, `search_references`, `?q=`) give each result's study; read-only SQL goes to `/scienceverse/-/query.json?sql=` (stopped after 5 seconds, at most 1000 rows). AI assistants connect to `/scienceverse-api/-/mcp` (MCP). In R, metacheck's `scienceverse_search()`, `scienceverse_table()` and `scienceverse_sql()` use it. The searches and the server's checks expect `schema_version` 1 in `meta`: a change to the tables that breaks them needs a new number here (`SCHEMA_VERSION` in `build_api_db.py`) and on the server (`scienceverse_api_schema`), or the server keeps the last file of the old version.
 
