@@ -407,8 +407,20 @@
 
   // ── code ────────────────────────────────────────────────────────────────────
   // The code's full-text index is an SQLite database in chunks
-  // (data/code/code.sqlite3.000.png, ...; scripts/build_code_db.py). sql.js-httpvfs
-  // queries it in a worker and fetches only the pages a query needs.
+  // (code.<tag>.sqlite3.000.png, ...; scripts/build_code_db.py). sql.js-httpvfs
+  // queries it in a worker and fetches only the pages a query needs. It is not
+  // on GitHub Pages, which allows sites of at most 1 GB: the nightly build puts
+  // it on the release "code-index", and the EOSC computer copies it from there
+  // to the public container metacheck, folder site-code/, with code.json last
+  // (scienceverse/snapshots, registries/eosc/site_code.sh). That copy may be a
+  // build older than this page's list of studies, so a code file's study is
+  // looked up by its id (`sid`), not by its place in crates.json.
+  const CODE_JSON = "https://s3.eu-1.iaas.open-science-cloud.ec.europa.eu/metacheck/site-code/code.json";
+  let crateIds = null, crateIdsOf = null;
+  function crateById(id) {
+    if (crateIdsOf !== crates) { crateIds = new Map(crates.map((c) => [c.id, c])); crateIdsOf = crates; }
+    return crateIds.get(id);
+  }
   function loadScript(src) {
     return new Promise((ok, fail) => {
       const s = document.createElement("script");
@@ -470,7 +482,7 @@
   // the message for a failed search: the site's update as it is, else `what`
   // with the error
   const failed = (what, e) => (e && e.message === UPDATED ? esc(UPDATED) : `${what} (${esc(e && e.message || e)}).`);
-  const codeDb = sqlDb("data/code/code.json", async (worker) => {
+  const codeDb = sqlDb(CODE_JSON, async (worker) => {
     const langs = await worker.db.query("SELECT lang, count(*) AS n FROM files GROUP BY lang ORDER BY n DESC");
     $("code-lang").innerHTML = '<option value="">Every language</option>' + langs.map((l) => `<option value="${esc(l.lang)}">${esc(l.lang)} (${fmtInt(l.n)})</option>`).join("");
     $("code-lang").value = S.codeLang || "";
@@ -507,7 +519,7 @@
   }
 
   // the texts of the results: blocks of zstd-compressed JSON lists
-  // (data/code/blocks/<n>.zst), each fetched once
+  // (blocks-<tag>/<n>.zst beside the index), each fetched once
   const blockCache = {};
   async function textOf(block, part) {
     if (!blockCache[block]) blockCache[block] = (async () => {
@@ -590,8 +602,8 @@
     $("results").innerHTML = '<div class="list">' + hits.map((h) => {
       const fs = byText[h.t] || [];
       const f = fs[0] || {};
-      const c = crates[f.study] || { t: f.sid, id: f.sid };
-      const others = fs.length > 1 ? `<span class="muted">the same file also in ${fmtInt(fs.length - 1)} other ${fs.length > 2 ? "places" : "place"}: ${fs.slice(1, 4).map((o) => esc((crates[o.study] || {}).key || o.sid)).join(", ")}${fs.length > 4 ? ", …" : ""}</span>` : "";
+      const c = crateById(f.sid) || { t: f.sid, id: f.sid };
+      const others = fs.length > 1 ? `<span class="muted">the same file also in ${fmtInt(fs.length - 1)} other ${fs.length > 2 ? "places" : "place"}: ${fs.slice(1, 4).map((o) => esc((crateById(o.sid) || {}).key || o.sid)).join(", ")}${fs.length > 4 ? ", …" : ""}</span>` : "";
       return `<div class="hit"><div class="where"><a href="#/s/${esc(c.id)}">${esc(c.t)}</a><span class="chip">${esc(f.lang)}</span></div>
         <div class="where"><span class="path">${esc(f.path)}</span>${others}</div>
         <pre class="snip" data-snip="${h.t}"><span class="muted">…</span></pre>

@@ -13,7 +13,9 @@
 # puts it, compressed, on the release "api-database", replacing the last one.
 # It also puts the code search (data/code/) in one packed file on the release
 # "code-index", from which the EOSC computer copies it to its public storage
-# (scienceverse/snapshots, registries/eosc/site_code.sh).
+# (scienceverse/snapshots, registries/eosc/site_code.sh); the website reads it
+# from there, and data/code/ is left out of the site on Pages, which allows
+# sites of at most 1 GB.
 name: Build and publish the site
 
 on:
@@ -75,7 +77,8 @@ jobs:
 
       # The code search in one packed file, for the release "code-index"
       # (below), with its description code.json as built (addresses relative
-      # to the site's root).
+      # to the site's root); then out of the site. (When packing fails, it
+      # stays in the site, which the page does not read.)
       - name: Pack the code search
         continue-on-error: true
         run: |
@@ -83,6 +86,8 @@ jobs:
           tar -C _site/data -czf codepack/code-index.tar.gz code
           (cd codepack && sha256sum code-index.tar.gz > code-index.tar.gz.sha256)
           ls -l codepack
+          rm -rf _site/data/code
+          du -sh _site
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
