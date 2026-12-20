@@ -47,8 +47,12 @@
     minN: null, mLo: null, mHi: null,
     // scales: named instruments, sets named after a topic, or sets without a name
     scKind: "",
+    // registrations: the registry, the field searched, the kind of study,
+    // registered before the start (1, 0 or ""), the years registered, the
+    // sample size, and the order
+    rgReg: "", rgIn: "", rgKind: "", rgProsp: "", rgY0: null, rgY1: null, rgN0: null, rgN1: null, rgSort: "",
   };
-  const PAGE = { studies: 50, vars: 100, code: 30, refs: 50, scales: 50 };
+  const PAGE = { studies: 50, vars: 100, code: 30, refs: 50, scales: 50, regs: 50 };
   // the kinds of file in crates.json's "kd", and the numbers packed in vars.json's "a"
   const KINDS = ["data", "code", "documentation", "materials", "output"];
   const TYPES = ["", "numeric", "text", "datetime"];
@@ -141,6 +145,7 @@
     code: "Search the code: lmer, brm*, \"read csv\" …",
     refs: "Search the works the studies cite: title, author, journal, year or DOI",
     scales: "Search scale names, items and answers: a word whole, panas* as a prefix, \"strongly agree\" as a phrase",
+    regs: "Search study registrations: titles, conditions, interventions, outcomes, sponsors or a registration number",
   };
 
   // (asked of the server each time, so that the index's files are of one
@@ -185,16 +190,20 @@
     $("tab-code").setAttribute("aria-selected", S.tab === "code");
     $("tab-refs").setAttribute("aria-selected", S.tab === "refs");
     $("tab-scales").setAttribute("aria-selected", S.tab === "scales");
+    $("tab-regs").setAttribute("aria-selected", S.tab === "regs");
     $("facets").hidden = S.tab !== "studies";
     $("layout").classList.toggle("no-facets", S.tab !== "studies");
     $("f-vars").hidden = S.tab !== "vars";
     $("f-code").hidden = S.tab !== "code";
     $("f-refs").hidden = S.tab !== "refs";
     $("f-scales").hidden = S.tab !== "scales";
-    $("src").hidden = S.tab === "code";
+    $("f-regs").hidden = S.tab !== "regs";
+    // (the sources are those of the studies; the registrations have registries)
+    $("src").hidden = S.tab === "code" || S.tab === "regs";
     $("q").placeholder = PLACEHOLDER[S.tab];
     if (S.tab === "studies") renderStudies(); else if (S.tab === "vars") renderVars();
-    else if (S.tab === "refs") renderRefs(); else if (S.tab === "scales") renderScales(); else renderCode();
+    else if (S.tab === "refs") renderRefs(); else if (S.tab === "scales") renderScales();
+    else if (S.tab === "regs") renderRegs(); else renderCode();
   }
 
   // whether study c matches the search, the source, the file format and every
@@ -754,6 +763,119 @@
     }).join("") + "</div>" + moreButton(tot.g);
   }
 
+  // ── registrations ───────────────────────────────────────────────────────────
+  // the records of the study registries (ClinicalTrials.gov, the registries of
+  // the WHO's network, the OSF): a database kept with the registry snapshots
+  // on the EOSC container (scienceverse/snapshots, registries/search_db.R),
+  // queried as the code is, with the code's search rules. Its table r holds
+  // the records, x their long texts, f the values the filters use, t the word
+  // index (with the filters' values as words); a record's rowid
+  // is its place in the order of registration, so the newest come first
+  // without sorting.
+  const REGS = "https://s3.eu-1.iaas.open-science-cloud.ec.europa.eu/metacheck/search/registrations.json";
+  let regInfo = {};
+  const regsDb = sqlDb(REGS, async (worker) => {
+    const rs = await worker.db.query("SELECT reg, registry, name, records FROM registries ORDER BY records DESC");
+    regInfo = {};
+    rs.forEach((r) => { regInfo[r.reg] = r; regInfo[r.registry] = r; });
+    $("rg-reg").innerHTML = '<option value="">Every registry</option>' + rs.map((r) => `<option value="${r.reg}">${esc(r.name)} (${fmtInt(r.records)})</option>`).join("");
+    $("rg-reg").value = S.rgReg || "";
+  });
+  const REG_COLS = "rowid, id, registry, url, title, date_registered, date_start, registered_prospectively, days_registered_after_start, " +
+    "sample_size, sample_size_text, study_type, status, sponsor, conditions, countries";
+
+  let regsSeq = 0;
+  async function renderRegs() {
+    const seq = ++regsSeq;
+    const desc = S.rgSort !== "old";
+    $("count").textContent = "Searching the registrations …";
+    let cfg, ids, total, rows;
+    try {
+      cfg = await regsDb.config();
+      // the words, in one field when one is chosen (FTS5's column filter), and
+      // the filters as the words the index holds for them in its column tags
+      // (registries/search_db.R): reg<registry>, k<kind>, p<1 or 0>, y<year>
+      const words = ftsQuery(S.q.trim());
+      const tags = [];
+      if (S.rgReg) tags.push(`"reg${Number(S.rgReg)}"`);
+      if (S.rgKind) tags.push(`"k${Number(S.rgKind)}"`);
+      if (S.rgProsp !== "") tags.push(`"p${Number(S.rgProsp)}"`);
+      let none = false;
+      if (S.rgY0 != null || S.rgY1 != null) {
+        const lo = Math.max(Math.ceil(S.rgY0 != null ? S.rgY0 : cfg.year_min), cfg.year_min);
+        const hi = Math.min(Math.floor(S.rgY1 != null ? S.rgY1 : cfg.year_max), cfg.year_max);
+        if (lo > hi) none = true;
+        else tags.push("(" + Array.from({ length: hi - lo + 1 }, (_, k) => `"y${lo + k}"`).join(" OR ") + ")");
+      }
+      const q = [words && (S.rgIn ? `${S.rgIn} : (${words})` : `(${words})`), tags.length && `tags : (${tags.join(" AND ")})`].filter(Boolean).join(" AND ");
+      // the sample size, from f
+      const fc = [], fa = [];
+      if (S.rgN0 != null) { fc.push("f.n >= ?"); fa.push(S.rgN0); }
+      if (S.rgN1 != null) { fc.push("f.n <= ?"); fa.push(S.rgN1); }
+      const order = desc ? " DESC" : "";
+      if (none) { ids = []; total = 0; }
+      else if (!q) {
+        const where = fc.length ? " WHERE " + fc.join(" AND ") : "";
+        ids = (await regsDb.query(`SELECT f.rowid AS i FROM f${where} ORDER BY f.rowid${order} LIMIT ${S.limit}`, fa)).map((r) => r.i);
+        total = fc.length ? (await regsDb.query(`SELECT count(*) AS n FROM f${where}`, fa))[0].n : cfg.records;
+      } else if (!fc.length) {
+        // (the word index gives the newest, the oldest or the best match itself)
+        ids = (await regsDb.query(`SELECT rowid AS i FROM t WHERE t MATCH ? ORDER BY ${S.rgSort === "rank" ? "rank" : "rowid" + order} LIMIT ${S.limit}`, [q])).map((r) => r.i);
+        // (one registry alone: its number of records is known)
+        total = !words && tags.length === 1 && S.rgReg && regInfo[Number(S.rgReg)] ? regInfo[Number(S.rgReg)].records
+          : (await regsDb.query("SELECT count(*) AS n FROM t WHERE t MATCH ?", [q]))[0].n;
+      } else {
+        const join = ` FROM t JOIN f ON f.rowid = t.rowid WHERE t MATCH ? AND ${fc.join(" AND ")}`;
+        ids = (await regsDb.query(`SELECT t.rowid AS i${join} ORDER BY ${S.rgSort === "rank" ? "rank" : "t.rowid" + order} LIMIT ${S.limit}`, [q].concat(fa))).map((r) => r.i);
+        total = (await regsDb.query(`SELECT count(*) AS n${join}`, [q].concat(fa)))[0].n;
+      }
+      rows = ids.length ? await regsDb.query(`SELECT ${REG_COLS} FROM r WHERE rowid IN (${ids.map(() => "?").join(",")})`, ids) : [];
+    } catch (e) {
+      if (seq !== regsSeq) return;
+      $("count").textContent = "";
+      $("results").innerHTML = `<div class="empty">${failed("The registrations could not be searched", e)}</div>`;
+      return;
+    }
+    if (seq !== regsSeq || S.tab !== "regs") return;
+    $("count").innerHTML = `${fmtInt(total)} of ${fmtInt(cfg.records)} registrations · from the <a href="https://github.com/scienceverse/snapshots" target="_blank" rel="noopener">registry snapshots</a> of ${esc(String(cfg.built || "").slice(0, 10))}`;
+    if (!total || !rows.length) { $("results").innerHTML = '<div class="empty">No registration matches.</div>'; return; }
+    const byId = {};
+    rows.forEach((r) => { byId[r.rowid] = r; });
+    const cut = (t, n) => esc(t.length > n ? t.slice(0, n) + " …" : t);
+    $("results").innerHTML = '<div class="list">' + ids.map((i) => byId[i]).filter(Boolean).map((r) => {
+      const reg = regInfo[r.registry];
+      const when = r.registered_prospectively === 1 ? "registered before the start"
+        : r.registered_prospectively === 0 ? (r.days_registered_after_start != null ? `registered ${fmtInt(r.days_registered_after_start)} days after the start` : "registered after the start") : "";
+      const n = r.sample_size != null ? `N = ${fmtInt(r.sample_size)}` : r.sample_size_text ? `N: ${cut(r.sample_size_text, 80)}` : "";
+      const meta = [`<span class="mono">${esc(r.id)}</span>`, esc(reg ? reg.name : r.registry),
+        r.date_registered && `registered ${esc(r.date_registered)}`, r.date_start && `start ${esc(r.date_start)}`, when,
+        r.study_type && cut(r.study_type, 60), r.status && esc(r.status), n].filter(Boolean).join(" · ");
+      const title = r.title ? fmtText(r.title) : '<span class="muted">no title</span>';
+      return `<div class="hit"><div class="ref-t">${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${title}</a>` : title}</div>
+        <div class="ref-m">${meta}</div>
+        ${r.conditions ? `<div class="ref-m">Conditions: ${cut(r.conditions, 300)}</div>` : ""}
+        ${r.sponsor ? `<div class="ref-m">Sponsor: ${cut(r.sponsor, 200)}</div>` : ""}
+        ${r.countries ? `<div class="ref-m">Countries: ${cut(r.countries, 200)}</div>` : ""}
+        <details class="ref-by" data-reg="${r.rowid}"><summary>interventions and outcomes</summary><div class="rg-more muted">Loading …</div></details></div>`;
+    }).join("") + "</div>" + moreButton(total);
+  }
+
+  // the long texts of a registration, read when its details are opened
+  async function showRegDetails(d) {
+    d.dataset.loaded = "1";
+    const box = d.querySelector(".rg-more");
+    try {
+      const r = (await regsDb.query("SELECT interventions, primary_outcomes, secondary_outcomes FROM x WHERE rowid = ?", [Number(d.dataset.reg)]))[0] || {};
+      const kv = (k, v) => (v ? `<dt>${k}</dt><dd style="white-space:pre-line">${esc(v)}</dd>` : "");
+      const html = kv("Interventions", r.interventions) + kv("Primary outcomes", r.primary_outcomes) + kv("Secondary outcomes", r.secondary_outcomes);
+      box.classList.remove("muted");
+      box.innerHTML = html ? `<dl class="kv">${html}</dl>` : '<span class="muted">The registry gives none.</span>';
+    } catch (e) {
+      delete d.dataset.loaded;
+      box.innerHTML = failed("The registration could not be read", e);
+    }
+  }
+
   function moreButton(total) {
     return total > S.limit ? `<div class="more"><button class="btn" type="button" data-more>Show ${fmtInt(Math.min(PAGE[S.tab], total - S.limit))} more of ${fmtInt(total)}</button></div>` : "";
   }
@@ -1115,8 +1237,10 @@
   // to how the page opens (the tab stays)
   function clearAll() {
     Object.assign(S, { q: "", src: "", facets: {}, ext: "", pkg: "", pkgShown: "", level: 0, type: 0, role: 0, concept: 0,
-      unit: 0, shape: 0, hasCodes: false, hasLabel: false, minN: null, mLo: null, mHi: null, codeLang: "", scKind: "" });
-    for (const id of ["q", "src", "level", "type", "role", "concept", "unit", "shape", "min-n", "m-lo", "m-hi", "code-lang", "sc-kind"]) {
+      unit: 0, shape: 0, hasCodes: false, hasLabel: false, minN: null, mLo: null, mHi: null, codeLang: "", scKind: "",
+      rgReg: "", rgIn: "", rgKind: "", rgProsp: "", rgY0: null, rgY1: null, rgN0: null, rgN1: null, rgSort: "" });
+    for (const id of ["q", "src", "level", "type", "role", "concept", "unit", "shape", "min-n", "m-lo", "m-hi", "code-lang", "sc-kind",
+      "rg-reg", "rg-in", "rg-kind", "rg-prosp", "rg-y0", "rg-y1", "rg-n0", "rg-n1", "rg-sort"]) {
       const el = $(id);
       if (el.tagName === "SELECT") el.selectedIndex = 0; else el.value = "";
     }
@@ -1181,6 +1305,17 @@
   $("tab-code").addEventListener("click", () => { S.tab = "code"; S.limit = PAGE.code; render(); });
   $("tab-refs").addEventListener("click", () => { S.tab = "refs"; S.limit = PAGE.refs; render(); });
   $("tab-scales").addEventListener("click", () => { S.tab = "scales"; S.limit = PAGE.scales; render(); });
+  $("tab-regs").addEventListener("click", () => { S.tab = "regs"; S.limit = PAGE.regs; render(); });
+  // registrations
+  [["rg-reg", "rgReg"], ["rg-in", "rgIn"], ["rg-kind", "rgKind"], ["rg-prosp", "rgProsp"], ["rg-sort", "rgSort"]].forEach(([id, key]) =>
+    $(id).addEventListener("change", (e) => now(() => { S[key] = e.target.value; })));
+  [["rg-y0", "rgY0"], ["rg-y1", "rgY1"], ["rg-n0", "rgN0"], ["rg-n1", "rgN1"]].forEach(([id, key]) =>
+    $(id).addEventListener("input", (e) => later(() => { S[key] = numberOf(e.target); })));
+  // a registration's interventions and outcomes, read when its details are opened
+  $("results").addEventListener("toggle", (e) => {
+    const d = e.target;
+    if (d.open && d.dataset && d.dataset.reg && !d.dataset.loaded) showRegDetails(d);
+  }, true);
   $("sc-kind").addEventListener("change", (e) => now(() => { S.scKind = e.target.value; }));
   $("code-lang").addEventListener("change", (e) => now(() => { S.codeLang = e.target.value; }));
   $("results").addEventListener("click", (e) => {
