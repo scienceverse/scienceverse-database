@@ -534,21 +534,20 @@
     return (await blockCache[block])[part] || "";
   }
 
-  // the words and phrases of a search, for marking them in a text
+  // the words and phrases of a search, for marking them in a text; a word is
+  // letters and digits, as in the code index (so lmer is marked in my_lmer,
+  // and my_lmer as the phrase my lmer)
   function searchTerms(q) {
     return (q.match(/"[^"]*"|\S+/g) || []).filter((p) => !/^(AND|OR|NOT)$/.test(p)).map((p) => {
-      if (p.startsWith('"')) {
-        const words = p.slice(1, -1).split(/[^\p{L}\p{N}_]+/u).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-        return words.length ? words.join("[^\\p{L}\\p{N}_]+") : null;
-      }
-      const star = p.endsWith("*");
-      const w = (star ? p.slice(0, -1) : p).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      return w ? w + (star ? "[\\p{L}\\p{N}_]*" : "") : null;
+      const star = !p.startsWith('"') && p.endsWith("*");
+      const words = (p.startsWith('"') ? p.slice(1, -1) : star ? p.slice(0, -1) : p)
+        .split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+      return words.length ? words.join("[^\\p{L}\\p{N}]+") + (star ? "[\\p{L}\\p{N}]*" : "") : null;
     }).filter(Boolean);
   }
   function markRegex(q) {
     const t = searchTerms(q);
-    return t.length ? new RegExp(`(?<![\\p{L}\\p{N}_])(?:${t.join("|")})(?![\\p{L}\\p{N}_])`, "giu") : null;
+    return t.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${t.join("|")})(?![\\p{L}\\p{N}])`, "giu") : null;
   }
   const markIn = (text, rx) => rx ? esc(text).replace(new RegExp(rx.source, rx.flags), (m) => `<mark>${m}</mark>`) : esc(text);
   // the lines around the first match, with the matches marked

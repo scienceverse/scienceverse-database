@@ -39,10 +39,10 @@ Database tables:
   scale_text
         FTS5 without the texts themselves (content=''), rowid = scale_id: it
         finds which scales a search matches, with the code's rules (words are
-        letters, digits and "_"; "panas*" a prefix, "strongly agree" a
-        phrase). Its text is the name, the code, the items' names, labels and
-        wording, the answers and the data file's name; a name with "_" is also
-        given in its parts, so "panas" finds the item panas_1.
+        letters and digits, so "_" separates words and "panas" finds the item
+        panas_1; "panas*" a prefix, "strongly agree" a phrase). Its text is
+        the name, the code, the items' names, labels and wording, the answers
+        and the data file's name.
 
 The full OpenScales records are kept apart, as data/osd/<study>/<code>.osd
 (build_index.copy_osd()), and fetched only when one is opened, as the code's
@@ -201,7 +201,7 @@ def build(rows, out_dir):
         CREATE TABLE answer_options (scale_id INTEGER, value REAL, label TEXT);
     """)
     con.execute("CREATE VIRTUAL TABLE scale_text USING fts5(text, content = '', "
-                "tokenize = \"unicode61 tokenchars '_'\")")
+                "tokenize = \"unicode61\")")
 
     seen = set()
     # a scale counts once per data file: its occasions in one file are one scale
@@ -240,7 +240,7 @@ def build(rows, out_dir):
                         [(scale_id, n, it, wording.get(it), int(it in rev)) for n, it in enumerate(x["items"], 1)])
         con.executemany("INSERT INTO answer_options VALUES (?, ?, ?)", [(scale_id, v, t) for v, t in answers])
         names = [x["name"] or "", x["instrument"] or "", x["code"] or ""] + x["items"]
-        text = " ".join(names + [n.replace("_", " ") for n in names if "_" in n] + labels
+        text = " ".join(names + labels
                         + [t for t in wording.values() if t] + [t for _, t in answers]
                         + [os.path.basename(x["data_file"] or "")])
         con.execute("INSERT INTO scale_text (rowid, text) VALUES (?, ?)", (scale_id, text))

@@ -183,7 +183,7 @@ The search matches all its words against the variable's name, label, question, c
 
 #### Scales
 
-The search uses the rules of the full-text index: a word is found whole (`panas`), a word followed by `*` is a prefix (`panas*`), and words in quotation marks are a phrase (`"strongly agree"`). A name with an underscore is also indexed in its parts, so `panas` finds the item `panas_1`. A menu chooses named instruments, scales named after a topic, or sets of items without a name. Results are grouped: all versions and subscales of one instrument form one group (for example "Big Five Inventory", "Big Five Inventory-2" and "Big Five Inventory 10" are one), all scales named after one topic form one group, and a set without a name is a group of its own. Each group lists its studies and data files with the number of items, the item names, the answer range, Cronbach's alpha (α), how the items were scored, and a link to the scale's `.osd` file. The scales cannot be downloaded in one file.
+The search uses the rules of the full-text index: a word is found whole (`panas`), a word followed by `*` is a prefix (`panas*`), and words in quotation marks are a phrase (`"strongly agree"`). Letters and digits make up a word, so an underscore separates two words: `panas` finds the item `panas_1`, and `panas_1` finds it as the two words next to each other. A menu chooses named instruments, scales named after a topic, or sets of items without a name. Results are grouped: all versions and subscales of one instrument form one group (for example "Big Five Inventory", "Big Five Inventory-2" and "Big Five Inventory 10" are one), all scales named after one topic form one group, and a set without a name is a group of its own. Each group lists its studies and data files with the number of items, the item names, the answer range, Cronbach's alpha (α), how the items were scored, and a link to the scale's `.osd` file. The scales cannot be downloaded in one file.
 
 #### Tasks
 
@@ -191,7 +191,7 @@ A task is an entry of type `metacheck:Task` in a study's RO-Crate, which metache
 
 #### Code
 
-The search uses the same rules: a word whole (`lmer`), a prefix (`brm*`), or a phrase (`"read csv"`, which also finds `read.csv`, because the dot separates two words). Letters, digits and `_` make up a word. `AND`, `OR` and `NOT` between two words work as in SQLite's FTS5; elsewhere they are searched as words. A menu limits the search to one language. Each result shows the study, the file's path, the lines around the first match with the matches marked, a button to show the whole file, and the other places where exactly the same file occurs.
+The search uses the same rules: a word whole (`lmer`), a prefix (`brm*`), or a phrase (`"read csv"`, which also finds `read.csv`, because the dot separates two words). Letters and digits make up a word, so `lmer` also finds `my_lmer`, and `my_lmer` finds it as the two words next to each other. `AND`, `OR` and `NOT` between two words work as in SQLite's FTS5; elsewhere they are searched as words. A menu limits the search to one language. Each result shows the study, the file's path, the lines around the first match with the matches marked, a button to show the whole file, and the other places where exactly the same file occurs.
 
 #### References
 
@@ -477,7 +477,7 @@ The index holds no texts itself (FTS5 with `content=''`: it only tells which tex
 | `scales` | scale in a data file: name, code, where the name came from and its confidence, number of items, item names, labels, labelled answers, answer range and number of answer points, alpha, omega, complete answers, reversed items, scoring, the probability that it is a scale, the site's address of its `.osd` file, its group (`group_key`), its occasion, and `instrument`, the name shown for the instrument |
 | `items` | item of a scale: position, name, wording (from the `.osd` file), reversed or not |
 | `answer_options` | labelled answer of a scale: value and label |
-| `scale_text` | the full-text index (without the texts) of name, instrument, code, item names, labels, wording, answers and the data file's name; a name with `_` is also given in its parts |
+| `scale_text` | the full-text index (without the texts) of name, instrument, code, item names, labels, wording, answers and the data file's name |
 
 The versions of one instrument are joined by `bare_name()`: the name before a colon, without bracketed text, numbers, and the words for a version or kind (revised, short, form, version, brief, scale, questionnaire, inventory, index, test, measure, survey, checklist, schedule, extra, ultra), and without a plural s. The name shown for the group is the most common of its names before a colon, and of those the shortest. A scale measured at several occasions in one file counts once. The full OpenScales records are kept apart, in `data/osd/<id>/<code>.osd`, and fetched only when one is opened. In the build of 20 December 2026 the database was 27.4 MB in 3 files.
 
@@ -490,7 +490,7 @@ The versions of one instrument are joined by `bare_name()`: the name before a co
 | `studies` | study with tasks: place in `crates.json`, id, source, source label, title, DOI, address |
 | `tasks` | task: its first data file and number of files, the name metacheck gave it and where that came from, its standard name in metacheck's list of tasks with the list's page and the confidence ("high" or "medium" for a name in the names of its files, "low" for the one task the paper names, given to a task whose files name none), the name the paper gives it when the name came from the paper (`name_in_paper`), software and program, participants, trials (median, minimum, maximum, practice), blocks, stimuli, response options, the participant, response time, accuracy and condition columns, the conditions, the means and SDs of response time and accuracy over participants, the chance level, the split-half reliability, trials without a response or faster than 200 ms, and its group (`group_key`: one per standard name; without one, the tasks of a study that share the paper's name for them, or else their own name, are one group) |
 | `task_conditions` | condition of a task, in order: trials per participant, and the means and SDs of response time and accuracy |
-| `task_text` | the full-text index (without the texts) of the three names, every task the study's paper names, the software, the column names, the conditions and the data file's name; a name with `_` is also given in its parts |
+| `task_text` | the full-text index (without the texts) of the three names, every task the study's paper names, the software, the column names, the conditions and the data file's name |
 
 ## The database for the search API
 
@@ -508,7 +508,7 @@ With `--api-db <file>`, `build_index.py` also writes everything the site shows i
 | `works`, `study_references` | work the studies cite (once, with the number of studies citing it), and the works each study's paper cites, in order |
 | `meta` | `built`, `schema_version`, `site`, `source`, and `rows_<table>` for each table |
 
-The full-text indexes are `studies_fts`, `variables_fts`, `scales_fts`, `tasks_fts`, `works_fts` and `code_texts_fts` (FTS5, with the rule that words are letters, digits and `_`). Each holds the rows of the table it is named after, so
+The full-text indexes are `studies_fts`, `variables_fts`, `scales_fts`, `tasks_fts`, `works_fts` and `code_texts_fts` (FTS5, with the rule that words are letters and digits, so that `_` separates two words: `stroop` finds `stroop_RT` and `naming_stroop`, and a whole name searched for, `stroop_RT`, is found as the two words next to each other). Each holds the rows of the table it is named after, so
 
 ```sql
 SELECT * FROM variables WHERE variable_id IN
@@ -898,6 +898,5 @@ All descriptions are made automatically, and they miss things and get things wro
 ## Known problems
 
 - **The site is at the size limit of GitHub Pages.** The website with its index took 1,018 MiB (about 1.07 GB) in the build of 20 December 2026, while GitHub Pages allows sites of up to 1 GB. The largest parts are the code index and its texts (about 430 MB), `vars.json` and `vars_stats.json` (about 305 MB) and the study pages. As the corpus runs add studies, the site will grow past what Pages accepts.
-- **The search API's word search misses many variables** ([issue #7](https://github.com/scienceverse/scienceverse-database/issues/7)). Because `_` is part of a word in the API database's indexes, a search for `stroop` does not find `stroop_RT` or `naming_stroop`; and the five prepared searches put each word in quotation marks, so a prefix (`anx*`) or a phrase does not work there, although the comment above `sv_search()` says they do. On the website, the Variables tab matches parts of words and is not affected; the Code tab keeps `*` and phrases working, but also treats `_` as part of a word, so `lmer` does not find `my_lmer`.
 - **pCloud's copy of a file can differ from the copy on the drive.** A crate can be whole on the computer that wrote it and damaged on pCloud's servers. The left-out report and the download check find these; see [Repairing common failures](#repairing-common-failures).
 - **Browser extensions can break the searches in tests.** In a browser without a window on a computer with extensions, the range requests sometimes fail. Test with `--disable-extensions`. The page itself tries a query again, up to twice, after a network error.

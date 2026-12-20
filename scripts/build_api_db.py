@@ -37,7 +37,8 @@ https://www.scienceverse.org/scienceverse-database/#/s/<study_id>):
   works                       every work the studies cite, once, with the
                               number of studies that cite it
   study_references            the works each study's paper cites, in order
-Full-text indexes (FTS5; words are letters, digits and "_"): studies_fts,
+Full-text indexes (FTS5; words are letters and digits, so "_" separates two
+words and stroop finds stroop_RT): studies_fts,
 variables_fts, scales_fts, tasks_fts, works_fts, code_texts_fts, each with the rows of
 the table it is named after (content=, so Datasette searches the table with
 ?_search=).
@@ -54,7 +55,10 @@ from extract_code import is_library
 
 SITE = "https://www.scienceverse.org/scienceverse-database/"
 SCHEMA_VERSION = "1"
-TOKENS = "unicode61 tokenchars '_'"
+# words are letters and digits: "_" separates words, so that a search for
+# stroop finds stroop_RT and naming_stroop, and the whole name, searched for,
+# is the phrase "stroop rt" (issue #7)
+TOKENS = "unicode61"
 
 TABLES = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
