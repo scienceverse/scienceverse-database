@@ -286,9 +286,19 @@
   }
 
   // ── variables ───────────────────────────────────────────────────────────────
+  // vars.json and vars_stats.json are in the EOSC container (too large for
+  // GitHub Pages with the rest of the site), compressed and sent with
+  // "Content-Encoding: gzip", so the browser unpacks them; the build puts them
+  // on the release code-index, and the EOSC computer copies them there
+  // (scienceverse/snapshots, registries/eosc/site_code.sh). Their description
+  // names both files of one build; it is read once, so that the statistics
+  // are always those of the variables loaded.
+  const VARS_JSON = "https://s3.eu-1.iaas.open-science-cloud.ec.europa.eu/metacheck/site-vars/vars.json";
+  let varsDesc = null;
+  const varsFiles = () => varsDesc || (varsDesc = getJSON(VARS_JSON).catch((e) => { varsDesc = null; throw e; }));
   async function loadVars() {
     if (vars) return vars;
-    if (!varsLoading) varsLoading = getJSON("data/vars.json").then((v) => {
+    if (!varsLoading) varsLoading = varsFiles().then((d) => getJSON(d.vars)).then((v) => {
       // texts are numbers into v.L, v.K, v.U, v.D and v.F (build_index.py)
       v._n = v.n.map((s) => s.toLowerCase());
       v._L = v.L.map((s) => s.toLowerCase());
@@ -315,7 +325,7 @@
   }
 
   function loadStats() {
-    if (!statsLoading) statsLoading = getJSON("data/vars_stats.json").then((s) => {
+    if (!statsLoading) statsLoading = varsFiles().then((d) => getJSON(d.stats)).then((s) => {
       stats = s;
       if (S.tab === "vars" && !$("search-view").hidden) renderVars();
       return s;
