@@ -89,6 +89,25 @@ jobs:
           rm -rf _site/data/code
           du -sh _site
 
+      # The variables, compressed, in one file for the same release: in a
+      # folder vars/, vars.<tag>.json.gz and vars_stats.<tag>.json.gz (tag: the
+      # first 8 characters of their SHA-1 checksum, new whenever they change)
+      # and the description vars.json that names them. (They stay in the site
+      # as well until the website reads them from the EOSC container.)
+      - name: Pack the variables
+        continue-on-error: true
+        run: |
+          mkdir -p codepack varspack/vars
+          t=$(cat _site/data/vars.json _site/data/vars_stats.json | sha1sum | cut -c1-8)
+          # (-n: without the file's name and time, so the same variables give
+          # the same file, which the EOSC computer then need not send again)
+          gzip -9 -n -c _site/data/vars.json > varspack/vars/vars.$t.json.gz
+          gzip -9 -n -c _site/data/vars_stats.json > varspack/vars/vars_stats.$t.json.gz
+          printf '{"vars":"vars.%s.json.gz","stats":"vars_stats.%s.json.gz"}\n' "$t" "$t" > varspack/vars/vars.json
+          tar -C varspack -cf codepack/vars-index.tar vars
+          (cd codepack && sha256sum vars-index.tar > vars-index.tar.sha256)
+          ls -l varspack/vars codepack
+
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -139,14 +158,19 @@ jobs:
       # The code search on its release, as the API database: the checksum
       # file goes up last, and the EOSC computer takes the packed file only
       # when the two agree.
-      - name: Put the code search on its release
-        if: always() && hashFiles('codepack/code-index.tar.gz.sha256') != ''
+      - name: Put the code search and the variables on their release
+        if: always() && (hashFiles('codepack/code-index.tar.gz.sha256') != '' || hashFiles('codepack/vars-index.tar.sha256') != '')
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view code-index >/dev/null 2>&1 || gh release create code-index \
             --title "Code search" --latest=false \
-            --notes "code-index.tar.gz: the website's code search (data/code/: the full-text index of every study's code in chunks, the texts in blocks, and code.json), made each night with the site (scripts/build_code_db.py describes it). The EOSC computer copies it to its public storage, from which the website reads it. code-index.tar.gz.sha256: its checksum."
-          gh release upload code-index codepack/code-index.tar.gz --clobber
-          gh release upload code-index codepack/code-index.tar.gz.sha256 --clobber
+            --notes "code-index.tar.gz: the website's code search (data/code/: the full-text index of every study's code in chunks, the texts in blocks, and code.json), made each night with the site (scripts/build_code_db.py describes it). vars-index.tar: the website's variables (vars.json and vars_stats.json, compressed, with a description). The EOSC computer copies them to its public storage, from which the website reads them. The .sha256 files: their checksums, uploaded after each file."
+          # each file, then its checksum (the EOSC computer takes a file only
+          # when the two agree)
+          for f in code-index.tar.gz vars-index.tar; do
+            [ -f codepack/$f.sha256 ] || continue
+            gh release upload code-index codepack/$f --clobber
+            gh release upload code-index codepack/$f.sha256 --clobber
+          done

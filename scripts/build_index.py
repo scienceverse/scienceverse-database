@@ -925,7 +925,10 @@ def build(crates, out, api_db=None):
         except Exception as e:   # (any fault: it must not stop the site's build)
             left_out(f"the API database {api_db}: not made ({e!r})")
     # vars.json, column by column, one entry per variable:
-    #   c  the study (its place in crates.json)     n  the name
+    #   c  the study (its place in crates.json and in I, the list of the
+    #      studies' ids: the website reads vars.json from the EOSC container,
+    #      where it can be a build older than the page's crates.json, and
+    #      finds the study by its id)               n  the name
     #   l  the label, q the question (numbers into L)
     #   d  the value codes (into D)                 f  the file's name (into F)
     #   a  the level, type, role, unit, shape and concept in one number, each
@@ -1026,6 +1029,7 @@ def build(crates, out, api_db=None):
     for part, table in [("level", LEVELS), ("type", TYPES), ("role", ROLES)]:
         if max(table.values()) >= PACK[part]:
             raise RuntimeError(f"vars.json's packed number 'a' has no room for every {part}")
+    cols["I"] = [r["id"] for r in rows]
     with open(os.path.join(out, "vars.json"), "w", encoding="utf-8") as f:
         json.dump(cols, f, ensure_ascii=False, separators=(",", ":"))
     with open(os.path.join(out, "vars_stats.json"), "w", encoding="utf-8") as f:

@@ -295,6 +295,10 @@
       v._K = v.K.map((s) => s.toLowerCase().replace(/_/g, " "));
       v._D = v.D.map((s) => s.toLowerCase());
       v._a = v.a.map(unpack);
+      // each study of the variables (c: a place in I, the studies' ids), found
+      // by its id in crates.json, which can be of another build; an index
+      // without I has the places of this build's crates.json
+      v._cr = v.I ? v.I.map((id) => crateById(id) || { id, t: id, src: null }) : crates;
       vars = v;
       $("concept").innerHTML = '<option value="0">Every concept</option>' + v.K.map((k, i) => [k, i]).slice(1)
         .sort((a, b) => a[0].localeCompare(b[0])).map(([k, i]) => `<option value="${i}">${esc(k.replace(/_/g, " "))}</option>`).join("");
@@ -358,7 +362,7 @@
       if (S.shape && a.shape !== S.shape) continue;
       if (S.hasCodes && !V.d[i]) continue;
       if (S.hasLabel && !V.l[i]) continue;
-      if (S.src && crates[V.c[i]].src !== S.src) continue;
+      if (S.src && V._cr[V.c[i]].src !== S.src) continue;
       if (needStats) {
         if (S.minN != null && !(stats.N[i] >= S.minN)) continue;
         if (S.mLo != null && !(stats.m[i] >= S.mLo)) continue;
@@ -376,7 +380,7 @@
     if (!total) { $("results").innerHTML = '<div class="empty">No variable matches.</div>'; return; }
     $("results").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Variable</th><th>Label or question</th><th>Kind</th><th>N</th><th>Summary</th><th>Study</th><th>File</th></tr></thead><tbody>` +
       out.map((i) => {
-        const c = crates[V.c[i]], a = V._a[i];
+        const c = V._cr[V.c[i]], a = V._a[i];
         const label = V.L[V.l[i]], question = V.L[V.q[i]], codes = V.D[V.d[i]];
         const chips = [LEVELS[a.level], TYPES[a.type], a.role > 1 ? ROLES[a.role] : "", V.K[a.concept].replace(/_/g, " "), V.U[a.unit]]
           .filter(Boolean).map((x) => `<span class="chip">${esc(x)}</span>`).join(" ");
