@@ -109,7 +109,7 @@ CREATE TABLE tasks (
   condition_variable TEXT, conditions TEXT, rt_mean REAL, rt_sd REAL, rt_unit TEXT,
   accuracy_mean REAL, accuracy_sd REAL, accuracy_chance REAL, reliability_rt REAL,
   reliability_accuracy REAL, no_response REAL, faster_than_200ms REAL,
-  n_summary_columns INTEGER);
+  n_summary_columns INTEGER, phases TEXT, n_version_files INTEGER);
 CREATE TABLE task_conditions (
   task_id INTEGER, position INTEGER, name TEXT, trials_per_participant REAL,
   rt_mean REAL, rt_sd REAL, accuracy_mean REAL, accuracy_sd REAL);

@@ -855,9 +855,13 @@
       // the name the study itself gives the task, under a named task
       // (and that the name is the one task the paper names, not one the files give)
       const own = (r.standard_name && r.name && r.name.toLowerCase() !== r.standard_name.toLowerCase() ? `<div class="muted" style="font-size:12px">${esc(r.name)}</div>` : "")
-        + (r.standard_name && r.name_confidence === "low" ? '<div class="muted" style="font-size:12px">the task its paper names most; the files do not name it</div>' : "");
+        + (r.standard_name && r.name_confidence === "low" ? '<div class="muted" style="font-size:12px">the task its paper names most; the files do not name it</div>' : "")
+        // the phases of the task that a column of its files names
+        + (r.phases ? `<div class="muted" style="font-size:12px">phases: ${esc(r.phases)}</div>` : "");
+      // (other files with the same trials in another version are not tasks of their own)
+      const versions = r.n_version_files > 0 ? `<div class="muted" style="font-size:12px">the same trials in ${fmtInt(r.n_version_files)} other file${r.n_version_files === 1 ? "" : "s"}</div>` : "";
       return `<tr><td><a href="#/s/${esc(c.id)}">${esc(c.t)}</a>${own}</td>
-        <td class="path">${esc(base(r.data_file || ""))}${r.n_files > 1 ? ` <span class="muted">and ${fmtInt(r.n_files - 1)} more</span>` : ""}</td>
+        <td class="path">${esc(base(r.data_file || ""))}${r.n_files > 1 ? ` <span class="muted">and ${fmtInt(r.n_files - 1)} more</span>` : ""}${versions}</td>
         <td>${esc(r.software || "")}</td><td class="n">${r.n_participants != null ? fmtInt(r.n_participants) : ""}</td>
         <td class="n">${trialsOf(r.trials_median, r.trials_min, r.trials_max)}</td>
         <td>${r.condition_variable ? `<span class="mono">${esc(r.condition_variable)}</span>: ` : ""}${esc(r.conditions || "")}</td>
