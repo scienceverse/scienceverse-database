@@ -22,7 +22,7 @@ Database tables:
         condition_variable, conditions, rt_mean, rt_sd, rt_unit,
         accuracy_mean, accuracy_sd, accuracy_chance, reliability_rt,
         reliability_accuracy, no_response, faster_than_200ms,
-        n_summary_columns, group_key)
+        n_summary_columns, phases, n_version_files, group_key)
         one row per task. `name` is the name metacheck gave it (from the
         program, a column that names the task, or the names of its files),
         `standard_name` its name in metacheck's list of tasks (the Cognitive
@@ -35,7 +35,11 @@ Database tables:
         words ("heart rate discrimination task"). `data_file` is the first of its files and `n_files`
         how many it has (mostly one per participant). `conditions` are the
         values of the condition column ("; " between). The means and SDs are
-        over participants. `group_key` is the same for every task with one
+        over participants. `phases` are the phases of the task that a column of
+        its files names (learning and test; "; " between), and
+        `n_version_files` how many other files hold the same trials in
+        another version (processed, with exclusions, a copy), which are not
+        tasks of their own. `group_key` is the same for every task with one
         standard name, and of its own for a task without one (the tasks of
         one study that share the paper's name for them, or else their own
         name, are one group)
@@ -111,6 +115,7 @@ def task_fields(d, t):
             "reliability_accuracy": stat(rel.get("acc"), "coefficient"),
             "no_response": whole(t.get("nores")), "faster_than_200ms": whole(t.get("fast")),
             "n_summary_columns": whole(t.get("sums")),
+            "phases": [str(p) for p in t.get("ph") or []], "n_version_files": whole(t.get("nv")),
             "condition_rows": [(n, str(c.get("name")) if c.get("name") is not None else None, whole(c.get("tr")),
                                 stat(c.get("rt"), "mean"), stat(c.get("rt"), "sd"),
                                 stat(c.get("acc"), "mean"), stat(c.get("acc"), "sd"))
@@ -124,12 +129,12 @@ TASK_COLUMNS = ["data_file", "n_files", "name", "name_source", "standard_name", 
                 "participant_variable", "rt_variable", "accuracy_variable", "condition_variable",
                 "conditions", "rt_mean", "rt_sd", "rt_unit", "accuracy_mean", "accuracy_sd",
                 "accuracy_chance", "reliability_rt", "reliability_accuracy", "no_response",
-                "faster_than_200ms", "n_summary_columns"]
+                "faster_than_200ms", "n_summary_columns", "phases", "n_version_files"]
 
 
 def task_values(x):
     """The values of TASK_COLUMNS for task_fields() `x`."""
-    return [("; ".join(x[k]) or None) if k == "conditions" else x[k] for k in TASK_COLUMNS]
+    return [("; ".join(x[k]) or None) if k in ("conditions", "phases") else x[k] for k in TASK_COLUMNS]
 
 
 def group_key(study, task_id, x):
@@ -162,7 +167,7 @@ def build(rows, out_dir):
           condition_variable TEXT, conditions TEXT, rt_mean REAL, rt_sd REAL, rt_unit TEXT,
           accuracy_mean REAL, accuracy_sd REAL, accuracy_chance REAL, reliability_rt REAL,
           reliability_accuracy REAL, no_response REAL, faster_than_200ms REAL,
-          n_summary_columns INTEGER, group_key TEXT);
+          n_summary_columns INTEGER, phases TEXT, n_version_files INTEGER, group_key TEXT);
         CREATE TABLE task_conditions (task_id INTEGER, position INTEGER, name TEXT,
           trials_per_participant REAL, rt_mean REAL, rt_sd REAL, accuracy_mean REAL, accuracy_sd REAL);
     """)

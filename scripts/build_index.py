@@ -700,6 +700,11 @@ def read_crate(path, local_file, code_file=None):
             "fast": e.get("metacheck:responsesFasterThan200ms"),
             # the columns of other tables that hold the participants' averages of the task
             "sums": len(e.get("metacheck:summaryColumns") or []) or None,
+            # the phases of the task (learning, test), and how many other files
+            # hold the same trials in another version (processed, a copy)
+            "ph": [str(p) for p in (lambda v: v if isinstance(v, list) else [v])(e.get("metacheck:phases") or [])
+                   if isinstance(p, (str, int, float))] or None,
+            "nv": len(ref_ids(e.get("metacheck:versionFiles"))) or None,
         }.items() if v is not None}))
 
     # how the study was run, as the crate gives it (mostly "unknown")
