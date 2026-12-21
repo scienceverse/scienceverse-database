@@ -57,6 +57,8 @@
     // registered before the start (1, 0 or ""), the years registered, the
     // sample size, and the order
     rgReg: "", rgIn: "", rgKind: "", rgProsp: "", rgY0: null, rgY1: null, rgN0: null, rgN1: null, rgSort: "",
+    // the group listed: 1 preregistrations, 2 other registrations
+    rgGrp: "1",
   };
   const PAGE = { studies: 50, vars: 100, code: 30, refs: 50, scales: 50, tasks: 50, regs: 50 };
   // the kinds of file in crates.json's "kd", and the numbers packed in vars.json's "a"
@@ -156,7 +158,7 @@
     refs: "Search the works the studies cite: title, author, journal, year or DOI",
     scales: "Search scale names, items and answers: a word whole, panas* as a prefix, \"strongly agree\" as a phrase",
     tasks: "Search task names, software, columns and conditions: a word whole, stroop* as a prefix, \"go nogo\" as a phrase",
-    regs: "Search study registrations: titles, conditions, interventions, outcomes, sponsors or a registration number",
+    regs: "Search preregistrations and registrations: titles, hypotheses, variables, analyses, conditions, outcomes, sponsors or a number",
   };
 
   // (asked of the server each time, so that the index's files are of one
@@ -886,38 +888,90 @@
     }).join("") + "</div>" + moreButton(tot.g);
   }
 
-  // ── registrations ───────────────────────────────────────────────────────────
+  // ── (pre)registrations ──────────────────────────────────────────────────────
   // the records of the study registries (ClinicalTrials.gov, the registries of
-  // the WHO's network, the OSF): a database kept with the registry snapshots
-  // on the EOSC container (scienceverse/snapshots, registries/search_db.R),
-  // queried as the code is, with the code's search rules. Its table r holds
-  // the records, x their long texts, f the values the filters use, t the word
-  // index (with the filters' values as words); a record's rowid
-  // is its place in the order of registration, so the newest come first
-  // without sorting.
+  // the WHO's network, the OSF, AsPredicted): a database kept with the
+  // registry snapshots on the EOSC container (scienceverse/snapshots,
+  // registries/search_db.R), queried as the code is, with the code's search
+  // rules. Its table r holds the records, x their long texts, f the values the
+  // filters use, s the preregistrations' answers in the fields of metacheck's
+  // preregistration schema, t the word index (with the filters' values as
+  // words); a record's rowid is its place in the order of registration, so the
+  // newest come first without sorting. The registries are in two groups:
+  // 1 the preregistrations (the OSF and AsPredicted, whose records answer the
+  // schema's questions) and 2 the other registrations. One search counts both
+  // groups and lists the records of one.
   const REGS = "https://s3.eu-1.iaas.open-science-cloud.ec.europa.eu/metacheck/search/registrations.json";
   let regInfo = {};
+  // (a database of before the groups has none: all its registries count as
+  // registrations)
+  let regGroups = false;
+  const grpRecords = { 1: 0, 2: 0 };
+  const GRP_NAME = { 1: "Preregistrations", 2: "Registrations" };
   const regsDb = sqlDb(REGS, async (worker) => {
-    const rs = await worker.db.query("SELECT reg, registry, name, records FROM registries ORDER BY records DESC");
+    let rs;
+    try {
+      rs = await worker.db.query("SELECT reg, registry, name, records, grp FROM registries ORDER BY records DESC");
+      regGroups = true;
+    } catch (e) {
+      rs = await worker.db.query("SELECT reg, registry, name, records, 2 AS grp FROM registries ORDER BY records DESC");
+      regGroups = false;
+    }
     regInfo = {};
-    rs.forEach((r) => { regInfo[r.reg] = r; regInfo[r.registry] = r; });
-    $("rg-reg").innerHTML = '<option value="">Every registry</option>' + rs.map((r) => `<option value="${r.reg}">${esc(r.name)} (${fmtInt(r.records)})</option>`).join("");
+    grpRecords[1] = 0;
+    grpRecords[2] = 0;
+    rs.forEach((r) => { regInfo[r.reg] = r; regInfo[r.registry] = r; grpRecords[r.grp] += r.records; });
+    const opt = (r) => `<option value="${r.reg}">${esc(r.name)} (${fmtInt(r.records)})</option>`;
+    $("rg-reg").innerHTML = '<option value="">Every registry</option>' + (regGroups
+      ? [1, 2].map((g) => `<optgroup label="${GRP_NAME[g]}">${rs.filter((r) => r.grp === g).map(opt).join("")}</optgroup>`).join("")
+      : rs.map(opt).join(""));
     $("rg-reg").value = S.rgReg || "";
   });
   const REG_COLS = "rowid, id, registry, url, title, date_registered, date_start, registered_prospectively, days_registered_after_start, " +
     "sample_size, sample_size_text, study_type, status, sponsor, conditions, countries";
+  // the columns of the word index that hold the preregistrations' answers
+  const PREREG_IN = ["questions", "design", "variables", "sample", "analyses", "exclusions", "other"];
+  // the preregistrations' answers by group of questions, with the names of
+  // the fields of metacheck's preregistration schema (search_db.R's
+  // schema_groups; sample_size_text is in r)
+  const SCHEMA_GROUPS = [
+    ["Research questions and hypotheses", [["research_questions", "Research questions"], ["hypotheses_main", "Main hypotheses"],
+      ["hypotheses_interactions", "Hypotheses about interactions"], ["theoretical_rationale", "Theoretical rationale"]]],
+    ["Design", [["study_design_overview", "Design"], ["design_independent_variables", "Independent variables"],
+      ["manipulated_variables", "Manipulated variables"], ["design_covariates_moderators", "Covariates and moderators"],
+      ["blinding", "Blinding"], ["randomization", "Randomisation"]]],
+    ["Variables", [["design_dependent_variables", "Dependent variables"], ["measured_variables", "Measured variables"],
+      ["indices", "Indices"], ["manipulation_checks", "Manipulation checks"]]],
+    ["Sample and data collection", [["sample_size_text", "Sample size"], ["sample_size_rationale", "Sample size rationale"],
+      ["stopping_rule", "Stopping rule"], ["data_collection_procedures", "Data collection"], ["existing_data", "Existing data"],
+      ["existing_data_explanation", "Existing data, explained"]]],
+    ["Analyses", [["statistical_tests", "Statistical tests"], ["additional_analyses", "Additional analyses"],
+      ["transformations", "Transformations"], ["inference_criteria", "Inference criteria"],
+      ["multiple_testing_correction", "Correction for multiple tests"], ["assumptions_and_contingencies", "Assumptions and contingencies"],
+      ["exploratory_analyses", "Exploratory analyses"]]],
+    ["Exclusions, outliers and missing data", [["data_exclusion_criteria", "Exclusion criteria"],
+      ["outliers_and_exclusions", "Outliers and exclusions"], ["missing_data_handling", "Missing data"]]],
+    ["Description and other comments", [["description", "Description"], ["additional_comments", "Other comments"]]],
+  ];
 
   let regsSeq = 0;
   async function renderRegs() {
     const seq = ++regsSeq;
     const desc = S.rgSort !== "old";
-    $("count").textContent = "Searching the registrations …";
-    let cfg, ids, total, rows;
+    $("count").textContent = "Searching the (pre)registrations …";
+    let cfg, rows;
+    // (the group is known once the database has been opened)
+    let G = 2;
+    const totals = { 1: 0, 2: 0 };
+    let ids = [];
+    const templates = {};
     try {
       cfg = await regsDb.config();
+      G = regGroups ? Number(S.rgGrp || 1) : 2;
       // the words, in one field when one is chosen (FTS5's column filter), and
       // the filters as the words the index holds for them in its column tags
-      // (registries/search_db.R): reg<registry>, k<kind>, p<1 or 0>, y<year>
+      // (registries/search_db.R): reg<registry>, k<kind>, p<1 or 0>, y<year>,
+      // g<group>
       const words = ftsQuery(S.q.trim());
       const tags = [];
       if (S.rgReg) tags.push(`"reg${Number(S.rgReg)}"`);
@@ -930,69 +984,124 @@
         if (lo > hi) none = true;
         else tags.push("(" + Array.from({ length: hi - lo + 1 }, (_, k) => `"y${lo + k}"`).join(" OR ") + ")");
       }
-      const q = [words && (S.rgIn ? `${S.rgIn} : (${words})` : `(${words})`), tags.length && `tags : (${tags.join(" AND ")})`].filter(Boolean).join(" AND ");
       // the sample size, from f
       const fc = [], fa = [];
       if (S.rgN0 != null) { fc.push("f.n >= ?"); fa.push(S.rgN0); }
       if (S.rgN1 != null) { fc.push("f.n <= ?"); fa.push(S.rgN1); }
       const order = desc ? " DESC" : "";
-      if (none) { ids = []; total = 0; }
-      else if (!q) {
-        const where = fc.length ? " WHERE " + fc.join(" AND ") : "";
-        ids = (await regsDb.query(`SELECT f.rowid AS i FROM f${where} ORDER BY f.rowid${order} LIMIT ${S.limit}`, fa)).map((r) => r.i);
-        total = fc.length ? (await regsDb.query(`SELECT count(*) AS n FROM f${where}`, fa))[0].n : cfg.records;
-      } else if (!fc.length) {
-        // (the word index gives the newest, the oldest or the best match itself)
-        ids = (await regsDb.query(`SELECT rowid AS i FROM t WHERE t MATCH ? ORDER BY ${S.rgSort === "rank" ? "rank" : "rowid" + order} LIMIT ${S.limit}`, [q])).map((r) => r.i);
-        // (one registry alone: its number of records is known)
-        total = !words && tags.length === 1 && S.rgReg && regInfo[Number(S.rgReg)] ? regInfo[Number(S.rgReg)].records
-          : (await regsDb.query("SELECT count(*) AS n FROM t WHERE t MATCH ?", [q]))[0].n;
-      } else {
+      const by = (col) => (S.rgSort === "rank" ? "rank" : col + order);
+      const chosen = S.rgReg ? regInfo[Number(S.rgReg)] : null;
+      // the number of records of group g that match, and (list) their first ids
+      const search = async (g, list) => {
+        // (nothing of the other group: a registry of one group, or a field
+        // that only preregistrations have)
+        if (none || (regGroups && chosen && chosen.grp !== g) || (g === 2 && PREREG_IN.includes(S.rgIn))) return { total: 0, ids: [] };
+        const gt = regGroups ? tags.concat(`"g${g}"`) : tags;
+        const q = [words && (S.rgIn ? `${S.rgIn} : (${words})` : `(${words})`), gt.length && `tags : (${gt.join(" AND ")})`].filter(Boolean).join(" AND ");
+        if (!words && !tags.length) {
+          // only the group, and the sample size: from f
+          const where = (regGroups ? ["f.grp = ?"] : []).concat(fc);
+          const args = (regGroups ? [g] : []).concat(fa);
+          const w = where.length ? " WHERE " + where.join(" AND ") : "";
+          const total = fc.length ? (await regsDb.query(`SELECT count(*) AS n FROM f${w}`, args))[0].n : (regGroups ? grpRecords[g] : cfg.records);
+          const found = list ? (await regsDb.query(`SELECT f.rowid AS i FROM f${w} ORDER BY f.rowid${order} LIMIT ${S.limit}`, args)).map((r) => r.i) : [];
+          return { total, ids: found };
+        }
+        if (!fc.length) {
+          // (the word index gives the newest, the oldest or the best match
+          // itself; one registry alone: its number of records is known)
+          const total = !words && tags.length === 1 && chosen ? chosen.records
+            : (await regsDb.query("SELECT count(*) AS n FROM t WHERE t MATCH ?", [q]))[0].n;
+          const found = list ? (await regsDb.query(`SELECT rowid AS i FROM t WHERE t MATCH ? ORDER BY ${by("rowid")} LIMIT ${S.limit}`, [q])).map((r) => r.i) : [];
+          return { total, ids: found };
+        }
         const join = ` FROM t JOIN f ON f.rowid = t.rowid WHERE t MATCH ? AND ${fc.join(" AND ")}`;
-        ids = (await regsDb.query(`SELECT t.rowid AS i${join} ORDER BY ${S.rgSort === "rank" ? "rank" : "t.rowid" + order} LIMIT ${S.limit}`, [q].concat(fa))).map((r) => r.i);
-        total = (await regsDb.query(`SELECT count(*) AS n${join}`, [q].concat(fa)))[0].n;
+        const total = (await regsDb.query(`SELECT count(*) AS n${join}`, [q].concat(fa)))[0].n;
+        const found = list ? (await regsDb.query(`SELECT t.rowid AS i${join} ORDER BY ${by("t.rowid")} LIMIT ${S.limit}`, [q].concat(fa))).map((r) => r.i) : [];
+        return { total, ids: found };
+      };
+      for (const g of regGroups ? [G, 3 - G] : [2]) {
+        const res = await search(g, g === G);
+        totals[g] = res.total;
+        if (g === G) ids = res.ids;
       }
-      rows = ids.length ? await regsDb.query(`SELECT ${REG_COLS} FROM r WHERE rowid IN (${ids.map(() => "?").join(",")})`, ids) : [];
+      const marks = ids.map(() => "?").join(",");
+      rows = ids.length ? await regsDb.query(`SELECT ${REG_COLS} FROM r WHERE rowid IN (${marks})`, ids) : [];
+      if (G === 1 && ids.length) {
+        (await regsDb.query(`SELECT rowid, template_name FROM s WHERE rowid IN (${marks})`, ids)).forEach((r) => { templates[r.rowid] = r.template_name; });
+      }
     } catch (e) {
       if (seq !== regsSeq) return;
       $("count").textContent = "";
-      $("results").innerHTML = `<div class="empty">${failed("The registrations could not be searched", e)}</div>`;
+      $("results").innerHTML = `<div class="empty">${failed("The (pre)registrations could not be searched", e)}</div>`;
       return;
     }
     if (seq !== regsSeq || S.tab !== "regs") return;
-    $("count").innerHTML = `${fmtInt(total)} of ${fmtInt(cfg.records)} registrations · from the <a href="https://github.com/scienceverse/snapshots" target="_blank" rel="noopener">registry snapshots</a> of ${esc(String(cfg.built || "").slice(0, 10))}`;
-    if (!total || !rows.length) { $("results").innerHTML = '<div class="empty">No registration matches.</div>'; return; }
+    const total = totals[G];
+    $("count").innerHTML = `${fmtInt(totals[1] + totals[2])} of ${fmtInt(cfg.records)} (pre)registrations · from the <a href="https://github.com/scienceverse/snapshots" target="_blank" rel="noopener">registry snapshots</a> of ${esc(String(cfg.built || "").slice(0, 10))}`;
+    // the two groups, each with its number of matches; the chosen one is listed
+    const groups = regGroups ? `<div class="rg-groups" role="group" aria-label="Show">${[1, 2].map((g) =>
+      `<button class="btn" type="button" data-grp="${g}" aria-pressed="${g === G}">${GRP_NAME[g]} (${fmtInt(totals[g])})</button>`).join("")}</div>` : "";
+    if (!total || !rows.length) {
+      $("results").innerHTML = groups + `<div class="empty">No ${G === 1 ? "preregistration" : "registration"} matches.</div>`;
+      return;
+    }
     const byId = {};
     rows.forEach((r) => { byId[r.rowid] = r; });
     const cut = (t, n) => esc(t.length > n ? t.slice(0, n) + " …" : t);
-    $("results").innerHTML = '<div class="list">' + ids.map((i) => byId[i]).filter(Boolean).map((r) => {
+    $("results").innerHTML = groups + '<div class="list">' + ids.map((i) => byId[i]).filter(Boolean).map((r) => {
       const reg = regInfo[r.registry];
-      const when = r.registered_prospectively === 1 ? "registered before the start"
+      const pre = G === 1;
+      // (for a preregistration: AsPredicted's answer that no data were collected)
+      const when = pre ? (r.registered_prospectively === 1 ? "no data collected before registering" : "")
+        : r.registered_prospectively === 1 ? "registered before the start"
         : r.registered_prospectively === 0 ? (r.days_registered_after_start != null ? `registered ${fmtInt(r.days_registered_after_start)} days after the start` : "registered after the start") : "";
       const n = r.sample_size != null ? `N = ${fmtInt(r.sample_size)}` : r.sample_size_text ? `N: ${cut(r.sample_size_text, 80)}` : "";
-      const meta = [`<span class="mono">${esc(r.id)}</span>`, esc(reg ? reg.name : r.registry),
+      const meta = [`<span class="mono">${esc(r.id)}</span>`, esc(reg ? reg.name : r.registry), pre && templates[r.rowid] && (!reg || templates[r.rowid] !== reg.name) && cut(templates[r.rowid], 80),
         r.date_registered && `registered ${esc(r.date_registered)}`, r.date_start && `start ${esc(r.date_start)}`, when,
-        r.study_type && cut(r.study_type, 60), r.status && esc(r.status), n].filter(Boolean).join(" · ");
+        !pre && r.study_type && cut(r.study_type, 60), r.status && esc(r.status), n].filter(Boolean).join(" · ");
       const title = r.title ? fmtText(r.title) : '<span class="muted">no title</span>';
       return `<div class="hit"><div class="ref-t">${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${title}</a>` : title}</div>
         <div class="ref-m">${meta}</div>
         ${r.conditions ? `<div class="ref-m">Conditions: ${cut(r.conditions, 300)}</div>` : ""}
         ${r.sponsor ? `<div class="ref-m">Sponsor: ${cut(r.sponsor, 200)}</div>` : ""}
         ${r.countries ? `<div class="ref-m">Countries: ${cut(r.countries, 200)}</div>` : ""}
-        <details class="ref-by" data-reg="${r.rowid}"><summary>interventions and outcomes</summary><div class="rg-more muted">Loading …</div></details></div>`;
+        <details class="ref-by" data-reg="${r.rowid}" data-grp="${G}"><summary>${pre ? "the answers to the preregistration's questions" : "interventions and outcomes"}</summary><div class="rg-more muted">Loading …</div></details></div>`;
     }).join("") + "</div>" + moreButton(total);
   }
 
-  // the long texts of a registration, read when its details are opened
+  // a block of s: JSON compressed with zlib (search_db.R), unpacked by the browser
+  async function unpackJSON(bytes) {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
+    return JSON.parse(await new Response(stream).text());
+  }
+
+  // the long texts of a registration, or the answers of a preregistration,
+  // read when its details are opened
   async function showRegDetails(d) {
     d.dataset.loaded = "1";
     const box = d.querySelector(".rg-more");
+    const kv = (k, v) => (v ? `<dt>${esc(k)}</dt><dd style="white-space:pre-line">${esc(v)}</dd>` : "");
     try {
-      const r = (await regsDb.query("SELECT interventions, primary_outcomes, secondary_outcomes FROM x WHERE rowid = ?", [Number(d.dataset.reg)]))[0] || {};
-      const kv = (k, v) => (v ? `<dt>${k}</dt><dd style="white-space:pre-line">${esc(v)}</dd>` : "");
-      const html = kv("Interventions", r.interventions) + kv("Primary outcomes", r.primary_outcomes) + kv("Secondary outcomes", r.secondary_outcomes);
+      let html;
+      if (d.dataset.grp === "1") {
+        const r = (await regsDb.query("SELECT s.template_name AS t, s.z AS z, r.sample_size_text AS n FROM s JOIN r ON r.rowid = s.rowid WHERE s.rowid = ?",
+          [Number(d.dataset.reg)]))[0] || {};
+        const a = r.z ? await unpackJSON(r.z) : {};
+        if (r.n) a.sample_size_text = r.n;
+        const tpl = r.t ? `<div class="ref-m">Template: ${esc(r.t)}${a.template_version ? `, version ${esc(a.template_version)}` : ""}</div>` : "";
+        html = SCHEMA_GROUPS.map(([head, fields]) => {
+          const rows = fields.map(([f, label]) => kv(label, a[f])).join("");
+          return rows ? `<h4>${esc(head)}</h4><dl class="kv">${rows}</dl>` : "";
+        }).join("");
+        html = html ? tpl + html : "";
+      } else {
+        const r = (await regsDb.query("SELECT interventions, primary_outcomes, secondary_outcomes FROM x WHERE rowid = ?", [Number(d.dataset.reg)]))[0] || {};
+        html = kv("Interventions", r.interventions) + kv("Primary outcomes", r.primary_outcomes) + kv("Secondary outcomes", r.secondary_outcomes);
+        if (html) html = `<dl class="kv">${html}</dl>`;
+      }
       box.classList.remove("muted");
-      box.innerHTML = html ? `<dl class="kv">${html}</dl>` : '<span class="muted">The registry gives none.</span>';
+      box.innerHTML = html || `<span class="muted">The ${d.dataset.grp === "1" ? "preregistration answers none of these questions" : "registry gives none"}.</span>`;
     } catch (e) {
       delete d.dataset.loaded;
       box.innerHTML = failed("The registration could not be read", e);
@@ -1404,7 +1513,7 @@
   function clearAll() {
     Object.assign(S, { q: "", src: "", facets: {}, ext: "", pkg: "", pkgShown: "", level: 0, type: 0, role: 0, concept: 0,
       unit: 0, shape: 0, hasCodes: false, hasLabel: false, minN: null, mLo: null, mHi: null, codeLang: "", scKind: "", tkKind: "",
-      rgReg: "", rgIn: "", rgKind: "", rgProsp: "", rgY0: null, rgY1: null, rgN0: null, rgN1: null, rgSort: "" });
+      rgReg: "", rgIn: "", rgKind: "", rgProsp: "", rgY0: null, rgY1: null, rgN0: null, rgN1: null, rgSort: "", rgGrp: "1" });
     for (const id of ["q", "src", "level", "type", "role", "concept", "unit", "shape", "min-n", "m-lo", "m-hi", "code-lang", "sc-kind", "tk-kind",
       "rg-reg", "rg-in", "rg-kind", "rg-prosp", "rg-y0", "rg-y1", "rg-n0", "rg-n1", "rg-sort"]) {
       const el = $(id);
@@ -1432,7 +1541,9 @@
   window.addEventListener("hashchange", route);
 
   let timer = null;
-  const later = (fn) => { clearTimeout(timer); timer = setTimeout(() => { fn(); S.limit = PAGE[S.tab]; render(); }, 200); };
+  // (each change is kept at once and only the drawing waits, so that a change
+  // in one field is not lost when another is typed in within the 200 ms)
+  const later = (fn) => { fn(); clearTimeout(timer); timer = setTimeout(() => { S.limit = PAGE[S.tab]; render(); }, 200); };
   const now = (fn) => { fn(); S.limit = PAGE[S.tab]; render(); };
   const numberOf = (el) => (el.value.trim() === "" || !isFinite(Number(el.value)) ? null : Number(el.value));
   $("q").addEventListener("input", (e) => later(() => { S.q = e.target.value; }));
@@ -1475,10 +1586,20 @@
   $("tab-regs").addEventListener("click", () => { S.tab = "regs"; S.limit = PAGE.regs; render(); });
   // registrations
   [["rg-reg", "rgReg"], ["rg-in", "rgIn"], ["rg-kind", "rgKind"], ["rg-prosp", "rgProsp"], ["rg-sort", "rgSort"]].forEach(([id, key]) =>
-    $(id).addEventListener("change", (e) => now(() => { S[key] = e.target.value; })));
+    $(id).addEventListener("change", (e) => now(() => {
+      S[key] = e.target.value;
+      // a registry, or a field only preregistrations have, shows its group
+      if (key === "rgReg" && regGroups && regInfo[Number(S.rgReg)]) S.rgGrp = String(regInfo[Number(S.rgReg)].grp);
+      if (key === "rgIn" && PREREG_IN.includes(S.rgIn)) S.rgGrp = "1";
+    })));
+  $("results").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-grp]");
+    if (b && b.tagName === "BUTTON") now(() => { S.rgGrp = b.dataset.grp; });
+  });
   [["rg-y0", "rgY0"], ["rg-y1", "rgY1"], ["rg-n0", "rgN0"], ["rg-n1", "rgN1"]].forEach(([id, key]) =>
     $(id).addEventListener("input", (e) => later(() => { S[key] = numberOf(e.target); })));
-  // a registration's interventions and outcomes, read when its details are opened
+  // a registration's interventions and outcomes, or a preregistration's answers,
+  // read when its details are opened
   $("results").addEventListener("toggle", (e) => {
     const d = e.target;
     if (d.open && d.dataset && d.dataset.reg && !d.dataset.loaded) showRegDetails(d);

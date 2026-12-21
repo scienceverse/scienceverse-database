@@ -165,6 +165,10 @@ main { max-width: 1180px; margin: 0 auto; padding: 0 16px; }
 .btn:hover, .linkbtn:hover { background: var(--green); color: #fff; }
 .btn:disabled { opacity: 0.6; cursor: wait; }
 .more { margin: 14px 0 0; }
+/* the two groups of the (Pre)Registrations tab: the one listed is filled */
+.rg-groups { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.btn[aria-pressed="true"] { background: var(--green); color: #fff; }
+.rg-more h4 { margin: 10px 0 4px; font-size: 0.9rem; }
 
 /* ---- tables ---- */
 .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 3px; background: var(--field); }
