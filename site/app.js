@@ -829,7 +829,8 @@
       // without a name is a group of its own (with the tasks of its study
       // that the study gives the same name)
       tot = (await tasksDb.query(`SELECT count(*) AS n, count(DISTINCT group_key) AS g,
-        count(DISTINCT CASE WHEN standard_name IS NOT NULL THEN group_key END) AS named FROM tasks${where}`, args))[0];
+        count(DISTINCT CASE WHEN standard_name IS NOT NULL THEN group_key END) AS named,
+        count(DISTINCT CASE WHEN standard_name IS NULL AND name_in_paper IS NOT NULL THEN group_key END) AS paper FROM tasks${where}`, args))[0];
       groups = await tasksDb.query(`SELECT group_key AS k, max(standard_name) AS gname, max(standard_url) AS gurl,
         count(DISTINCT study) AS ns, count(*) AS nt
         FROM tasks${where} GROUP BY group_key ORDER BY gname IS NULL, ns DESC, nt DESC, gname LIMIT ${S.limit}`, args);
@@ -843,8 +844,8 @@
       return;
     }
     if (seq !== tasksSeq || S.tab !== "tasks") return;
-    const unnamed = tot.g - tot.named;
-    $("count").innerHTML = `${fmtInt(tot.n)} of ${fmtInt(cfg.tasks)} tasks in ${fmtInt(tot.g)} group${tot.g === 1 ? "" : "s"}: ${fmtInt(tot.named)} named, ${fmtInt(unnamed)} without a name`;
+    const unnamed = tot.g - tot.named - tot.paper;
+    $("count").innerHTML = `${fmtInt(tot.n)} of ${fmtInt(cfg.tasks)} tasks in ${fmtInt(tot.g)} group${tot.g === 1 ? "" : "s"}: ${fmtInt(tot.named)} named in the list of tasks, ${fmtInt(tot.paper)} named in the paper only, ${fmtInt(unnamed)} without a name`;
     if (!tot.n) { $("results").innerHTML = '<div class="empty">No task matches.</div>'; return; }
     const byGroup = {};
     rows.forEach((r) => (byGroup[r.group_key] = byGroup[r.group_key] || []).push(r));
