@@ -39,7 +39,7 @@ flowchart LR
 
 ### The parts
 
-- **Study registries**: public registers in which researchers record a study before or while they run it: ClinicalTrials.gov, the registries of the World Health Organization's International Clinical Trials Registry Platform (WHO ICTRP), the registrations on the OSF, and PROSPERO (for systematic reviews).
+- **Study registries**: public registers in which researchers record a study before or while they run it: ClinicalTrials.gov, the registries of the World Health Organization's International Clinical Trials Registry Platform (WHO ICTRP), the registrations on the OSF, the preregistrations on AsPredicted, and PROSPERO (for systematic reviews).
 - **Other databases**: public lists that the checks consult: FLoRA (replications of published findings), Retraction Watch (retracted papers) and Wikidata (the names of journals).
 - **Preprint servers**: PsyArXiv, medRxiv, SocArXiv, EdArXiv, MetaArXiv, EcoEvoRxiv and SportRxiv, where researchers publish papers before peer review.
 - **Journal corpora**: collections of published journal articles in the repository scienceverse/papers, which metacheck reads with its function `papers_load()`.
@@ -149,9 +149,9 @@ At the top, the page shows the number of studies and variables (from `meta.json`
 | **Tasks** | Every experimental task metacheck found in the trial-level data files: task names, software, the response time, accuracy and condition columns, the conditions. | The task database in `data/tasks/`, read in pieces with sql.js-httpvfs. |
 | **Code** | The full text of all shared code files. | The code index in the EOSC container, `https://s3.eu-1.iaas.open-science-cloud.ec.europa.eu/metacheck/site-code/` (the address of its description is `CODE_JSON` in `app.js`), read in pieces with sql.js-httpvfs; the texts from `site-code/blocks-<tag>/`. See [The code search](#the-code-search). |
 | **References** | The works that the studies' papers cite: title, authors, journal, year, DOI. | `data/refs.json.zst`, loaded when the tab is first opened. |
-| **Registrations** | The records of the study registries (ClinicalTrials.gov, the registries of the WHO network, the OSF registrations). | The registration database of the snapshots, in the EOSC container, read in pieces with sql.js-httpvfs. It is not built here. |
+| **(Pre)Registrations** | The records of the study registries: the preregistrations (the OSF registrations and AsPredicted) and the other registrations (ClinicalTrials.gov, the registries of the WHO network). | The registration database of the snapshots, in the EOSC container, read in pieces with sql.js-httpvfs. It is not built here. |
 
-Above the tabs is a menu to choose the source of the studies (hidden on the Code and Registrations tabs). Its options are the sources in `meta.json`, each with its number of studies. A green **Clear selection** button empties the search, the source and the filters of every tab, and keeps the tab that is open; it exists because people forgot that a filter was still on.
+Above the tabs is a menu to choose the source of the studies (hidden on the Code and (Pre)Registrations tabs). Its options are the sources in `meta.json`, each with its number of studies. A green **Clear selection** button empties the search, the source and the filters of every tab, and keeps the tab that is open; it exists because people forgot that a filter was still on.
 
 #### Studies
 
@@ -197,20 +197,25 @@ The search uses the same rules: a word whole (`lmer`), a prefix (`brm*`), or a p
 
 The search matches all its words against the title, authors, journal, year and DOI of every cited work, the most cited first. Each work lists the studies that cite it. From a study's page, a link `#/cites/<DOI or title>` opens this tab with that work.
 
-#### Registrations
+#### (Pre)Registrations
 
-The search uses the full-text rules. Menus choose the registry, the field to search (every field, titles, conditions, interventions, outcomes, sponsors, registration numbers), the kind of study (interventional, observational, other), whether the study was registered before or after its start, the years of registration, the sample size, and the order (newest first, oldest first, best match first). Each record shows its number, registry, dates, whether it was registered before the start, kind, status, sample size, conditions, sponsor and countries; its interventions and outcomes are read only when the reader opens them.
+One search covers two groups of registries, and two buttons above the results give the number of matches in each and choose which group is listed (preregistrations first). The **preregistrations** are the OSF registrations and AsPredicted's: their answers are in the fields of metacheck's preregistration schema (research questions, design, variables, sample, analyses, exclusions), so the two can be searched together. The **registrations** are those of ClinicalTrials.gov and the registries of the WHO network. Choosing a registry, or a field that only preregistrations have, shows that registry's group.
 
-The database is about 2 GB, too large for GitHub Pages, so it is not built here. The EOSC computer that updates the snapshots builds it after each registry update (`registries/search_db.R` in scienceverse/snapshots) and stores it in the EOSC container, in the folder `search/`, in pieces of 10 MB. The tab reads its description from <https://s3.eu-1.iaas.open-science-cloud.ec.europa.eu/metacheck/search/registrations.json> (the address is `REGS` in `app.js`). Its tables are:
+The search uses the full-text rules. Menus choose the registry (grouped as preregistrations and registrations), the field to search (every field, titles, conditions, interventions, outcomes, sponsors, registration numbers, or for preregistrations the answers about research questions and hypotheses, design, variables, sample and data collection, analyses, exclusions, or the description and other comments), the kind of study (interventional, observational, other), whether the study was registered before or after its start, the years of registration, the sample size, and the order (newest first, oldest first, best match first). Each registration shows its number, registry, dates, whether it was registered before the start, kind, status, sample size, conditions, sponsor and countries; its interventions and outcomes are read only when the reader opens them. Each preregistration shows its number, registry, template, date, whether no data had been collected before it was registered (AsPredicted asks this; the OSF gives no such answer), status and sample size; its answers, under the schema's groups of questions, are read only when the reader opens them.
+
+The database is about 4 GB, too large for GitHub Pages, so it is not built here. The EOSC computer that updates the snapshots builds it after each registry update (`registries/search_db.R` in scienceverse/snapshots) and stores it in the EOSC container, in the folder `search/`, in pieces of 10 MB. The tab reads its description from <https://s3.eu-1.iaas.open-science-cloud.ec.europa.eu/metacheck/search/registrations.json> (the address is `REGS` in `app.js`). Its tables are:
 
 | Table | What it holds |
 |---|---|
-| `registries` | one row per registry: number (`reg`), short name, full name, number of records, date of its snapshot |
+| `registries` | one row per registry: number (`reg`), short name, full name, number of records, date of its snapshot, group (`grp`: 1 preregistrations, 2 registrations) |
 | `kinds` | the kinds of study and their labels |
 | `r` | the records' common columns: number, registry, address, title, dates of registration and start, registered before the start, days between start and registration, sample size, kind, status, sponsor, conditions, countries |
 | `x` | the long texts: interventions, primary and secondary outcomes |
-| `f` | the values the filters use: registry, year, kind, registered before the start, sample size |
-| `t` | the full-text index of number, title, conditions, interventions, outcomes and sponsor, with a column `tags` that holds the filter values as words (`reg4`, `k1`, `p1`, `y2021`), so that a filter is a search for those words |
+| `f` | the values the filters use: registry, year, kind, registered before the start, sample size, group |
+| `s` | the preregistrations only: the template's name, and the answers in the fields of metacheck's preregistration schema as one JSON object compressed with zlib, which the browser unpacks with `DecompressionStream("deflate")` |
+| `t` | the full-text index of number, title, conditions, interventions, outcomes and sponsor, and of the preregistrations' answers in one column per group of questions (`questions`, `design`, `variables`, `sample`, `analyses`, `exclusions`, `other`), with a column `tags` that holds the filter values as words (`reg4`, `k1`, `p1`, `y2021`, `g1`), so that a filter is a search for those words |
+
+A database built before the groups existed has no `grp`; the tab then lists all its records as registrations, without the two buttons.
 
 A record's row number is its place in the order of registration, so the newest records come first without sorting.
 
@@ -738,7 +743,7 @@ A queue is a folder: `results/<id>.json` (the server's result as it is), `log.cs
 |---|---|
 | `code/09_remake_crates.R` in [researchbox_archive](https://github.com/Lakens/researchbox_archive) | writes the crate of each ResearchBox box |
 | `scripts/pcloud_login.py` in [medrxiv_metacheck](https://github.com/Lakens/medrxiv_metacheck) | makes the pCloud key and stores it as repository secrets |
-| `registries/search_db.R` in [snapshots](https://github.com/scienceverse/snapshots) | builds the registration database the Registrations tab reads |
+| `registries/search_db.R` in [snapshots](https://github.com/scienceverse/snapshots) | builds the registration database the (Pre)Registrations tab reads |
 
 ## Making and completing the RO-Crates
 
