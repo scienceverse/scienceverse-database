@@ -118,6 +118,7 @@ scripts/make_preprint_crates.R   writes or rewrites the crates of a report site'
 scripts/preprint_papers.py       collects the paper details that make_preprint_crates.R needs
 scripts/repo_licences.R          looks up the licence of each repository, for make_preprint_crates.R
 scripts/check_downloads.py       tests that each files.zip and parts.rds can be opened (used by downloads.yml)
+scripts/clean_files_zip.R        once: trims the files.zip stored before 22 December 2026 to what the checks need (metacheck issue 911)
 scripts/serve.py                 a small local web server that answers range requests, to look at the site
 R/scienceverse_tools.R           R functions to send papers to the SURF server and to search the database
 site/index.html                  the web page
