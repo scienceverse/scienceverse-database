@@ -37,6 +37,16 @@
     if (src === "psychsci") return { href: `https://doi.org/10.1177/${encodeURIComponent(key)}`, label: "Article" };
     // a Journal of Cognition article: its id is the DOI's suffix (10.5334/joc.N)
     if (src === "joc") return { href: `https://doi.org/10.5334/${encodeURIComponent(key)}`, label: "Article" };
+    // a Collabra: Psychology article: its id is the DOI's suffix (10.1525/collabra.N)
+    if (src === "collabra") return { href: `https://doi.org/10.1525/${encodeURIComponent(key)}`, label: "Article" };
+    // an Animal Cognition article: "animcog." and the DOI's suffix (10.1007/s10071-...)
+    if (src === "animcog" && key.startsWith("animcog.")) return { href: `https://doi.org/10.1007/${encodeURIComponent(key.slice(8))}`, label: "Article" };
+    // an Open Mind article: "openmind.opmi" and the DOI's letter and number:
+    // opmia00151 is 10.1162/opmi_a_00151 (five digits), opmia347 is 10.1162/opmi.a.347
+    if (src === "openmind") {
+      const m = /^openmind\.opmi([a-z])(\d+)$/.exec(key);
+      if (m) return { href: `https://doi.org/10.1162/${m[2].length === 5 ? `opmi_${m[1]}_${m[2]}` : `opmi.${m[1]}.${m[2]}`}`, label: "Article" };
+    }
     return null;
   }
 

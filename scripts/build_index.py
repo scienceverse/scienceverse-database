@@ -72,7 +72,8 @@ UA = "scienceverse-database-index/1.0"
 SOURCES = {"psyarxiv": "PsyArXiv", "medrxiv": "medRxiv", "socarxiv": "SocArXiv", "edarxiv": "EdArXiv",
            "ecoevorxiv": "EcoEvoRxiv", "metaarxiv": "MetaArXiv", "sportrxiv": "SportRxiv",
            "researchbox": "ResearchBox", "glasgow_spn": "Glasgow SPN corpus",
-           "psychsci": "Psychological Science", "joc": "Journal of Cognition"}
+           "psychsci": "Psychological Science", "joc": "Journal of Cognition",
+           "openmind": "Open Mind", "collabra": "Collabra: Psychology", "animcog": "Animal Cognition"}
 # a variable's level of measurement, type and role in vars.json (0: none)
 # (app.js has the same lists, in the same order). "continuous" is DDI's name
 # for interval or ratio; "unknown", "empty" and "constant" are metacheck's own
