@@ -54,6 +54,8 @@ flowchart LR
 - **pCloud** (the folder `Applications/metacheck/` of a pCloud storage account): `metacheck_downloads/<site>/<id>/` holds what the report sites, the corpus runs and the server's jobs store, and also the `glasgow_spn` and `psychsci` studies, which were made by runs on a local computer; `rocrates/` holds the RO-Crates of the ResearchBox boxes.
 - **scienceverse-database** (this repository): a GitHub Actions run every night at 03:41 UTC, after every change to the branch `main`, and whenever someone starts it by hand, builds the search index from pCloud and publishes the website.
 
+To look after the database, start with [MAINTENANCE.md](MAINTENANCE.md): what runs by itself, and every task done by hand, from R.
+
 ### Where this repository sits
 
 This repository is at the end of the chain. It does not download any study files from the data repositories and it does not run metacheck's checks. Those are done by the SURF server, for the report sites and the corpus runs, and by people on their own computers. What it does is read what those programs left on pCloud, every night, and turn it into a website that people can search and into one database file for the search API. It writes back to pCloud in one case only: the file `code.jsonl.gz` (the searchable copy of a study's code) for each study that does not yet have an up-to-date one. It also reads one thing from the snapshots: the Registrations tab searches the registration database that the EOSC computer builds and stores in the EOSC container. The code search and the variables go the other way: the build puts them on the release `code-index`, the EOSC computer copies them into the EOSC container, and the Code and Variables tabs read them from there. And it gives one thing back to the SURF server: the database file on the release `api-database`, which the server's copy of the search API downloads. Finally, `scripts/server_corpus.R` in this repository is the program that sends whole journal corpora to the SURF server, and `scripts/extract_code.py` is downloaded by the SURF server, from the branch `main`, to write `code.jsonl.gz` for its own jobs.
@@ -116,11 +118,12 @@ scripts/extract_code.py          writes code.jsonl.gz from a study's zip (on a l
 scripts/server_corpus.R          sends a whole journal corpus to the SURF server, which stores the results on pCloud
 scripts/make_preprint_crates.R   writes or rewrites the crates of a report site's preprints, on a local computer
 scripts/preprint_papers.py       collects the paper details that make_preprint_crates.R needs
-scripts/repo_licences.R          looks up the licence of each repository, for make_preprint_crates.R
 scripts/check_downloads.py       tests that each files.zip and parts.rds can be opened (used by downloads.yml)
 scripts/clean_files_zip.R        once: trims the files.zip stored before 22 December 2026 to what the checks need (metacheck issue 911)
 scripts/serve.py                 a small local web server that answers range requests, to look at the site
 R/scienceverse_tools.R           R functions to send papers to the SURF server and to search the database
+R/scienceverse_maintenance.R     R functions for the upkeep: one per step, each starting one of the scripts above
+MAINTENANCE.md                   the guide to the upkeep: what runs by itself, and what to do by hand, with those functions
 site/index.html                  the web page
 site/app.js                      everything the page does: searches, filters, the page of a study
 site/style.css                   the look of the page
@@ -653,7 +656,7 @@ For each preprint it does one of three things:
 
 The crate, the `openscales/` folder (replacing the old one) and `parts.rds` are copied to `<CRATE_OUT or site's folder>/<id>/`.
 
-Other statuses: "no files.zip", "no repository files" (the zip has no `downloaded/` files), "no paper" (no details file), "no paper text" (the details hold no full text, unless the report site withholds the text because the preprint's licence does not allow sharing it), and "error" (with the error message). A preprint whose repository's licence is not looked up yet waits: it is not written and not logged, so a run after the lookup writes it (only when a licence table exists).
+Other statuses: "no files.zip", "no repository files" (the zip has no `downloaded/` files), "no paper" (no details file), "no paper text" (the details hold no full text, unless the report site withholds the text because the preprint's licence does not allow sharing it), and "error" (with the error message).
 
 The log has the columns `id`, `status`, `files`, `variables`, `seconds`, `metacheck`, `when` and `error`. A preprint is skipped when the log lists it as written ("written", "written from parts", "written from parts, tasks added", "no repository files" or "no files.zip") by the same metacheck version, and, when `CRATE_CHECKS_SINCE` or `CRATE_TASKS_SINCE` is a time, written at or after that time. To continue an earlier run, merge the earlier logs into one file and pass that file. Some preprints have tens of thousands of variables, and a worker can spend up to an hour on one; the other workers continue.
 
@@ -666,9 +669,8 @@ Settings, as environment variables:
 | `CRATE_TASKS_SINCE` | a day or a time, for a change to how tasks are found: tasks found before it are looked for again, and a preprint logged before it is done again (its checks are not run again when they are recent enough). |
 | `CRATE_IDS` | a file with one preprint id per line: only these are done |
 | `CRATE_OUT` | a folder to write the crates to instead of the site's folder (`<CRATE_OUT>/<id>/`), to try a new version without changing the crates the site is built from; parts are read from here first |
-| `REPO_LICENCES` | the licence table of `repo_licences.R` (default `work/repo_licences.csv`) |
 
-The licences come from the details file (`licences`: what `repo_check` read during the report site's check), and, for a repository not named there, from the licence table. A GitHub repository's LICENSE file metacheck finds itself.
+The licences come from the details file (`licences`: what `repo_check` read during the report site's check). A GitHub repository's LICENSE file metacheck finds itself. Until 2026-12-23 the licences of preprints checked before 2026-12-15 came from a table, `data/repo_licences.csv`; these preprints were checked again on 2026-12-23, so their own records hold the licences, and the table was removed.
 
 ### `scripts/preprint_papers.py`
 
@@ -679,16 +681,6 @@ python scripts/preprint_papers.py <report site repository folder> <out folder> [
 ```
 
 It reads `data/papers/<id>.json.gz` of a clone of the report site's repository, as committed on `origin/main` (the clone's own files are not changed), and writes `<out folder>/<id>.json` per preprint with: `title`, `doi`, `url`, `keywords`, `authors` (given and family name, affiliation, email, ORCID, corresponding author or not, CRediT roles; the preprint server's list of names when the paper gives none), `bib` (the reference list as read), `bib_match` (its Crossref matches), `ref_text` (each reference as printed, by text id), `files` (the files `repo_check` listed, with their repository and download addresses), `licences` (the licence each repository states, when the check kept it; `null` for none), `text_withheld` (true when the report site keeps no text because of the preprint's licence), and with `--full-text` `full_text` (every text of the paper by text id), which `make_preprint_crates.R` requires. One file per preprint, because one file for all would be 170 MB, read whole by every worker.
-
-### `scripts/repo_licences.R`
-
-Looks up the licence each repository of the preprints states, with metacheck's functions for each platform, and keeps it in a table for `make_preprint_crates.R`. It is needed only for preprints whose check did not keep the licences.
-
-```sh
-Rscript scripts/repo_licences.R <metacheck library> <licences.csv> <papers folder>... [--max N]
-```
-
-The table has the columns `repo_url`, `platform`, `licence`, `status` (`ok`, `none`, `not asked`, `private`, `error`), `error` and `when`. It asks Zenodo, the OSF, figshare, Dataverse, Mendeley Data, Dryad and PsychArchives; GitHub and GitLab are not asked (metacheck finds their LICENSE file in the downloaded files), nor ResearchBox (its licence is that of its Zenodo record). One request at a time, with a pause of 1 second, or for the OSF 40 seconds (10 with `OSF_PAT` set); it stops when the OSF says there are too many requests. Every answer is a row, so a repository is asked once; only errors are asked again. `--max N` asks at most N.
 
 ### `scripts/check_downloads.py`
 
@@ -773,8 +765,6 @@ Rscript scripts/make_preprint_crates.R <metacheck library> work/papers/medrxiv \
 #    skipped when its code.jsonl.gz is newer than its zip)
 python scripts/extract_code.py medrxiv
 ```
-
-For preprints checked before the report sites kept the repositories' licences, run `scripts/repo_licences.R` first, so that their crates get a licence.
 
 ### Writing the crates again from their parts
 

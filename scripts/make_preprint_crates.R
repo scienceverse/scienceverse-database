@@ -25,10 +25,11 @@
 # The licences the repositories state are given to
 # repo_file_metadata(licence = ), with metacheck 0.5.2.28 or later: those
 # repo_check read in the report site's check (the details' `licences`,
-# preprint_papers.py; kept from 2026-12-15), and for a repository without
-# one there, those of the table scripts/repo_licences.R writes
-# (REPO_LICENCES, by default work/repo_licences.csv), for preprints checked
-# before. A GitHub repository's LICENSE file metacheck finds itself.
+# preprint_papers.py; kept from 2026-12-15). A GitHub repository's LICENSE
+# file metacheck finds itself. (Until 2026-12-23 the licences of preprints
+# checked before 2026-12-15 came from a table, data/repo_licences.csv; these
+# preprints were checked again on 2026-12-23, so their own records hold
+# them, and the table was removed.)
 #
 # A preprint needs its details file with the paper's full text
 # (preprint_papers.py --full-text): without it, it gets no crate and the log
@@ -83,11 +84,6 @@ suppressMessages(library(metacheck, lib.loc = lib))
 options(metacheck.llm.use = FALSE)
 version <- as.character(utils::packageVersion("metacheck", lib.loc = lib))
 
-# the licence each repository states (repo_licences.R), by its address
-lic_path <- Sys.getenv("REPO_LICENCES", "work/repo_licences.csv")
-lic_table <- if (file.exists(lic_path)) utils::read.csv(lic_path, colClasses = "character") else NULL
-stated <- if (is.data.frame(lic_table))
-  with(lic_table[lic_table$status == "ok", ], stats::setNames(licence, repo_url)) else character(0)
 takes_licence <- "licence" %in% names(formals(repo_file_metadata))
 if (!takes_licence) message("metacheck ", version, " cannot take the licences (0.5.2.28 or later can)")
 takes_parts <- "parts" %in% names(formals(repo_file_metadata))
@@ -149,32 +145,10 @@ unpack_files <- function(zipf, tmp, id) {
 }
 urls_of <- function(p) unique(vapply(p$files %||% list(), function(x) x$repo_url %||% NA_character_, ""))
 # the licence of each repository the check read (the details' `licences`,
-# null for none), else the table's
+# null for none)
 licences_of <- function(p) {
-  urls <- urls_of(p)
   checked <- unlist(p$licences %||% list())
-  checked <- checked[intersect(names(checked), urls)]
-  from_table <- setdiff(intersect(urls, names(stated)), names(checked))
-  c(checked, stated[from_table])
-}
-# A preprint with a repository whose licence neither its check read (the
-# details' `licences` name it, also with null for none) nor repo_licences.R
-# has looked up yet (a platform it asks, not in the table as answered) waits:
-# it is not written now, nor logged, so a run after the lookup writes it with
-# its licence. Since the report sites keep repo_check's licences
-# (2026-12-15), only preprints checked before that can wait. Without the
-# table nothing waits. A repository the platform no
-# longer knows ("error": the OSF's 404 for a deleted project, Zenodo's
-# "unfound") counts as looked up, with no licence: asking again does not
-# change that, and its preprint would otherwise wait for ever.
-looked_up <- if (is.data.frame(lic_table))
-  lic_table$repo_url[lic_table$status %in% c("ok", "none", "not asked", "private", "error")] else NULL
-asked_platform <- "zenodo[.]org|osf[.]io|figshare|dataverse|data[.]mendeley[.]com|datadryad[.]org|psycharchives|10[.](5281|17605|6084|7910|5683|17632|5061|23668)/"
-licence_pending <- function(p) {
-  if (is.null(looked_up)) return(FALSE)
-  urls <- urls_of(p)
-  urls <- urls[!is.na(urls) & grepl(asked_platform, tolower(urls))]
-  any(!urls %in% c(looked_up, names(p$licences)))
+  checked[intersect(names(checked), urls_of(p))]
 }
 # a preprint's details: <papers folder>/<id>.json (preprint_papers.py), NULL without one
 paper_details <- function(id) {
@@ -295,11 +269,6 @@ ids <- ids[(seq_along(ids) - 1L) %% workers == worker - 1L]
 cat(sprintf("metacheck %s: %d preprints to do (worker %d of %d)\n", version, length(ids), worker, workers))
 
 for (id in ids) {
-  # (a details file that cannot be read is logged as the preprint's error below)
-  if (tryCatch(licence_pending(paper_details(id)), error = function(e) FALSE)) {
-    cat(sprintf("%s waits: the licence of a repository is not looked up yet\n", id))
-    next
-  }
   t0 <- Sys.time()
   row <- list(id = id, metacheck = version, when = format(Sys.time(), "%Y-%m-%d %H:%M:%S"))
   zipf <- file.path(root, id, "files.zip")
