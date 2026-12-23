@@ -83,8 +83,8 @@ def paper_of(d, full_text=False):
     listed = ((d.get("modules") or {}).get("repo_check") or {}).get("table") or []
     files = [{k: r.get(k) for k in FILE_FIELDS} for r in listed if isinstance(r, dict)]
     # the licence each repository states, as repo_check read it; left out
-    # for a check that did not keep repo_metadata, so that
-    # make_preprint_crates.R then uses the table repo_licences.R writes
+    # for a check that did not keep repo_metadata (one made before
+    # 2026-12-15 and not made again since)
     meta = ((d.get("modules") or {}).get("repo_check") or {}).get("repo_metadata")
     licences = ({r["repo_url"]: (r.get("license") or None) for r in meta
                  if isinstance(r, dict) and r.get("repo_url")}

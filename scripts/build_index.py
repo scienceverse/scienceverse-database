@@ -495,7 +495,17 @@ def read_crate(path, local_file, code_file=None):
     lic_list = root.get("license")
     lic_list = lic_list if isinstance(lic_list, list) else [lic_list]
     lic = [t for t in (licence_text(v) for v in lic_list) if t and t != "unknown"]
-    lic = "; ".join(dict.fromkeys(lic)) or "unknown"
+    # one licence that two platforms spell differently (GitHub's "MIT" and
+    # Zenodo's "mit-license") is shown once, as it was found first; crates
+    # written before metacheck 0.6.1.17 can name it twice. Names are compared
+    # in small letters, without a last word "license" and without spaces,
+    # dashes and underscores, as metacheck does
+    def same(t):
+        return re.sub(r"[ _-]", "", re.sub(r"[ _-]*licen[cs]e$", "", t.lower()))
+    shown = {}
+    for t in lic:
+        shown.setdefault(same(t), t)
+    lic = "; ".join(shown.values()) or "unknown"
     kw = root.get("keywords") or []
     kw = [k for k in (kw if isinstance(kw, list) else [kw]) if isinstance(k, str)]
     m = re.search(r"metacheck ([0-9][0-9.]*[0-9])", root.get("description") or "")
