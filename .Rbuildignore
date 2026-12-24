@@ -1,0 +1,13 @@
+^\.github$
+^scripts$
+^site$
+^work$
+^api$
+^_site$
+^\.crate_cache$
+^MAINTENANCE\.md$
+^LICENSE\.md$
+^.*\.Rproj$
+^\.Rproj\.user$
+^\.git$
+^\.gitignore$

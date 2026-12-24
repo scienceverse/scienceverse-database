@@ -121,8 +121,10 @@ scripts/preprint_papers.py       collects the paper details that make_preprint_c
 scripts/check_downloads.py       tests that each files.zip and parts.rds can be opened (used by downloads.yml)
 scripts/clean_files_zip.R        once: trims the files.zip stored before 22 December 2026 to what the checks need (metacheck issue 911)
 scripts/serve.py                 a small local web server that answers range requests, to look at the site
-R/scienceverse_tools.R           R functions to send papers to the SURF server and to search the database
-R/scienceverse_maintenance.R     R functions for the upkeep: one per step, each starting one of the scripts above
+R/                               the R package scienceversedb: one file per group of functions
+R/server.R, queue.R, llm.R, search.R    send papers to the SURF server, run the language-model checks, search the database
+R/pcloud.R, store-files.R, crates.R, corpus.R, site.R, nightly.R    the upkeep: one function per step, each starting one of the scripts above
+DESCRIPTION, NAMESPACE, man/, tests/    the rest of the package (man/ and NAMESPACE are written by roxygen2 from the comments in R/)
 MAINTENANCE.md                   the guide to the upkeep: what runs by itself, and what to do by hand, with those functions
 site/index.html                  the web page
 site/app.js                      everything the page does: searches, filters, the page of a study
@@ -533,7 +535,7 @@ SELECT * FROM variables WHERE variable_id IN
 
 finds variables. In the build of 20 December 2026 the file was 3.6 GB, and 804 MB compressed. A fault in making it is listed with the files left out and never stops the site's build.
 
-The nightly build puts it, compressed, on the release [api-database](https://github.com/scienceverse/scienceverse-database/releases/tag/api-database) as `scienceverse.sqlite.gz`, with its checksum in `scienceverse.sqlite.gz.sha256`. The search API serves it: Datasette (a program that publishes an SQLite file as web pages and JSON) at <https://metacheckserve.metacheck.src.surf-hosted.nl/scienceverse-api/> on the SURF server. A timer on the server looks at the release every two hours and puts a new file in place when the release has one whose checksum agrees (set up by scienceverse/surf-research-cloud, `tasks/scienceverse_api.yml`). Every table gives JSON with `.json`, searches with `?_search=` and filters by its columns; five prepared searches (`search_studies`, `search_variables`, `search_scales`, `search_code`, `search_references`, with `?q=`) give each result's study; read-only SQL goes to `/scienceverse/-/query.json?sql=` (stopped after 5 seconds, at most 1,000 rows). AI assistants connect through MCP (the Model Context Protocol, a standard way for them to use outside tools) at `/scienceverse-api/-/mcp`. In R, metacheck's `scienceverse_search()`, `scienceverse_table()` and `scienceverse_sql()` use it, as do the functions in `R/scienceverse_tools.R`.
+The nightly build puts it, compressed, on the release [api-database](https://github.com/scienceverse/scienceverse-database/releases/tag/api-database) as `scienceverse.sqlite.gz`, with its checksum in `scienceverse.sqlite.gz.sha256`. The search API serves it: Datasette (a program that publishes an SQLite file as web pages and JSON) at <https://metacheckserve.metacheck.src.surf-hosted.nl/scienceverse-api/> on the SURF server. A timer on the server looks at the release every two hours and puts a new file in place when the release has one whose checksum agrees (set up by scienceverse/surf-research-cloud, `tasks/scienceverse_api.yml`). Every table gives JSON with `.json`, searches with `?_search=` and filters by its columns; five prepared searches (`search_studies`, `search_variables`, `search_scales`, `search_code`, `search_references`, with `?q=`) give each result's study; read-only SQL goes to `/scienceverse/-/query.json?sql=` (stopped after 5 seconds, at most 1,000 rows). AI assistants connect through MCP (the Model Context Protocol, a standard way for them to use outside tools) at `/scienceverse-api/-/mcp`. In R, metacheck's `scienceverse_search()`, `scienceverse_table()` and `scienceverse_sql()` use it, as do the search functions of the package scienceversedb (`R/search.R`).
 
 The searches and the server's checks expect `schema_version` 1 in `meta`. A change to the tables that breaks them needs a new number here (`SCHEMA_VERSION` in `build_api_db.py`) and on the server (`scienceverse_api_schema`); otherwise the server keeps the last file of the old version.
 
@@ -700,9 +702,9 @@ A local web server that answers range requests, as GitHub Pages does. Python's o
 python scripts/serve.py [port] [folder]     # default: port 8000, the folder site/
 ```
 
-### `R/scienceverse_tools.R`
+### The R package scienceversedb
 
-One file of plain R functions (not a package) for work done by hand: send papers to the SURF server, work slowly through a whole corpus, run the checks that ask a language model again on the SURF GPU, and search this database. Load it with `source("R/scienceverse_tools.R")` from a clone, or from `https://raw.githubusercontent.com/scienceverse/scienceverse-database/main/R/scienceverse_tools.R`. The top of the file lists every function.
+This repository is also an R package, scienceversedb, with the R functions for work done by hand: send papers to the SURF server, work slowly through a whole corpus, run the checks that ask a language model again on the SURF GPU, search this database, and the upkeep of the database (MAINTENANCE.md). Install it with `remotes::install_github("scienceverse/scienceverse-database")`. The help page `?scienceversedb` lists every function by group, and each function has its own help page. The scripts, the website and `work/` are not part of the installed package.
 
 | Group | Functions |
 |---|---|
@@ -713,7 +715,7 @@ One file of plain R functions (not a package) for work done by hand: send papers
 | Search | `sv_sql(sql, params)`, `sv_search(q, what)`, `sv_study(id)`, `sv_studies_using(package)`, `sv_studies_measuring(words)`, `sv_studies_citing(doi)` |
 
 ```r
-source("R/scienceverse_tools.R")
+library(scienceversedb)
 res <- sv_check(metacheck::demopaper(), modules = "stat_check")   # one paper, wait for the result
 
 # a corpus of scienceverse/papers, a few papers at a time and only when the
