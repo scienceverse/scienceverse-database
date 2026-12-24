@@ -1,0 +1,31 @@
+Package: scienceversedb
+Title: Work with the Scienceverse Database and metacheck's SURF Server
+Version: 0.1.0
+Authors@R: person("Daniel", "Lakens", email = "D.Lakens@tue.nl", role = c("aut", "cre"))
+Description: Send papers to metacheck's SURF server and work slowly through a
+    corpus, run the checks that ask a language model in a second pass, and
+    search the Scienceverse Database. The upkeep functions look after the
+    database's store of study files on pCloud, its crates, its website and
+    its nightly runs on GitHub; they start the scripts of a clone of the
+    repository, which are not part of the installed package.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+Depends: R (>= 4.1)
+Imports:
+    curl,
+    httr2,
+    jsonlite,
+    processx,
+    stats,
+    tools,
+    utils
+Suggests:
+    metacheck,
+    testthat (>= 3.0.0),
+    withr
+Remotes: scienceverse/metacheck@dev
+Config/testthat/edition: 3
+URL: https://github.com/scienceverse/scienceverse-database
+BugReports: https://github.com/scienceverse/scienceverse-database/issues
+Config/roxygen2/version: 8.0.0

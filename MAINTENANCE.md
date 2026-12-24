@@ -1,6 +1,6 @@
 # Maintaining the Scienceverse Database
 
-This guide is for whoever looks after the Scienceverse Database: the website at <https://www.scienceverse.org/scienceverse-database/>, the store of study files on pCloud that it is built from, and the search API on the SURF server. It explains what happens by itself, what you sometimes have to do by hand, and how to do each of those things from R with the functions in [`R/scienceverse_maintenance.R`](R/scienceverse_maintenance.R).
+This guide is for whoever looks after the Scienceverse Database: the website at <https://www.scienceverse.org/scienceverse-database/>, the store of study files on pCloud that it is built from, and the search API on the SURF server. It explains what happens by itself, what you sometimes have to do by hand, and how to do each of those things from R with the upkeep functions of the R package scienceversedb, which is this repository (see `?scienceversedb`).
 
 Each of those functions starts one of the scripts in `scripts/`, the same scripts that the nightly runs on GitHub use. So there is only one copy of each step. The R file explains, nearly line by line, what each function does. This guide explains when to use which. The [README](README.md) describes the website and every script in full.
 
@@ -22,10 +22,11 @@ GitHub often starts scheduled runs an hour or more late. `sv_nightly_runs()` sho
 
 ## Before you start
 
-1. **A clone of this repository.** Start R in it and load the functions:
+1. **A clone of this repository, and the package.** The functions start the scripts of the clone, so they need one. Install the package and start R in the clone, or set `SCIENCEVERSE_DB_DIR` to the clone's folder:
 
    ```r
-   source("R/scienceverse_maintenance.R")
+   remotes::install_github("scienceverse/scienceverse-database")
+   library(scienceversedb)
    ```
 
 2. **The pCloud key.** It opens only the folder `Applications/metacheck` of the pCloud account. It is kept in a text file: the key on line 1, and `eapi.pcloud.com` on line 2. Load it for this R session; this prints how much space is used and changes nothing:
